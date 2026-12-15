@@ -1,0 +1,86 @@
+"""Centralized 12-Factor configuration for local RTX 3050 and Render + Supabase cloud."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables and .env file."""
+
+    model_config = SettingsConfigDict(
+        env_file=str(PROJECT_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Application
+    app_name: str = Field(default="VisionVerify AI API")
+    app_version: str = Field(default="1.0.0")
+    app_env: str = Field(default="development")
+    cors_origins: str = Field(
+        default="https://emirthtl.me,https://emirthtl.github.io,http://localhost:8000,http://127.0.0.1:8000,http://localhost:5500,http://127.0.0.1:5500"
+    )
+
+    # Database (Supabase PostgreSQL in production; SQLite fallback for local tests)
+    database_url: str = Field(default="sqlite:///data/visionverify.db")
+    supabase_url: str = Field(default="https://tepfxzqxaeaqvcutxaga.supabase.co")
+
+    # Auth / JWT
+    jwt_secret_key: str = Field(default="change-me-in-production-visionverify-secret-key")
+    jwt_algorithm: str = Field(default="HS256")
+    jwt_expire_minutes: int = Field(default=60 * 24 * 7, ge=15)
+
+    # Hardware & AI Memory Strategy (RTX 3050 4 GB VRAM / Render 512 MB RAM)
+    device_mode: Literal["auto", "cuda", "cpu"] = Field(default="auto")
+    use_fp16: bool = Field(default=True)
+    lightweight_mode: bool = Field(default=False)
+    cpu_num_threads: int = Field(default=2, ge=1, le=16)
+
+    # Upload & Vision Limits
+    max_upload_mb: int = Field(default=15, ge=1, le=50)
+    classic_forgery_max_side: int = Field(default=1024, ge=320, le=2048)
+    classic_forgery_threshold_pct: float = Field(default=15.0, ge=1.0, le=90.0)
+    ai_forgery_threshold_pct: float = Field(default=50.0, ge=10.0, le=95.0)
+    person_confidence_threshold: float = Field(default=0.35, ge=0.1, le=0.95)
+
+    # Model Files
+    weights_dir: str = Field(default="weights")
+    yolo_model_name: str = Field(default="yolov8n.pt")
+    xception_model_id: str = Field(default="xception")
+    age_model_id: str = Field(default="nateraw/vit-age-classifier")
+
+    @property
+    def max_upload_bytes(self) -> int:
+        """Maximum allowed upload payload in bytes."""
+        return self.max_upload_mb * 1024 * 1024
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        """Parse comma-separated CORS origins."""
+        raw = self.cors_origins.strip()
+        if raw == "*":
+            return ["*"]
+        return [item.strip() for item in raw.split(",") if item.strip()]
+
+    @property
+    def frontend_dir(self) -> Path:
+        """Absolute path to static frontend directory."""
+        return PROJECT_ROOT / "frontend"
+
+    @property
+    def resolved_weights_dir(self) -> Path:
+        """Absolute path to weights directory."""
+        path = Path(self.weights_dir)
+        return path if path.is_absolute() else PROJECT_ROOT / path
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached singleton settings instance."""
+    return Settings()

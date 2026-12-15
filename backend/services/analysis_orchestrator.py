@@ -1,0 +1,305 @@
+"""Facade orchestrating all 6 analysis services and Supabase PostgreSQL persistence."""
+
+from datetime import datetime, timezone
+from decimal import Decimal
+import math
+import time
+import uuid
+
+from backend.core.config import Settings, get_settings
+from backend.core.model_manager import AIModelManager
+from backend.db.models import Analysis, AnalysisDetail, DetectedAITag, DetectedPerson
+from backend.repositories.analysis_repository import AnalysisRepository
+from backend.schemas.api_schemas import (
+    AIResultSchema,
+    AITagItemSchema,
+    AnalysisRecordResponse,
+    BBoxNormSchema,
+    ClassicResultSchema,
+    HistoryKpiSchema,
+    HistoryListResponse,
+    MetadataResultSchema,
+    PersonItemSchema,
+)
+from backend.services.ai_and_people_service import AIForgeryAndPeopleService
+from backend.services.classic_forgery_service import ClassicForgeryService
+from backend.services.image_loader_service import ImageLoaderService
+from backend.services.metadata_service import MetadataScannerService
+
+
+class AnalysisOrchestrator:
+    """Facade coordinating US-1..US-6 and mapping 3NF ORM rows to frontend DTOs."""
+
+    def __init__(self, repo: AnalysisRepository, settings: Settings | None = None) -> None:
+        self._repo = repo
+        self._settings = settings or get_settings()
+        self._loader = ImageLoaderService(self._settings)
+        self._metadata = MetadataScannerService()
+        self._classic = ClassicForgeryService(self._settings)
+        self._ai_people = AIForgeryAndPeopleService(self._settings)
+        self._manager = AIModelManager.get_instance(self._settings)
+
+    def _generate_report_code(self) -> str:
+        year = datetime.now(timezone.utc).year
+        seq = self._repo.count_all() + 1
+        suffix = uuid.uuid4().hex[:4].upper()
+        return f"VV-{year}-{seq:04d}-{suffix}"
+
+    @staticmethod
+    def _format_date(dt: datetime) -> str:
+        local_dt = dt.astimezone(timezone.utc)
+        return local_dt.strftime("%d.%m.%Y - %H:%M")
+
+    @staticmethod
+    def _days_since(dt: datetime) -> int:
+        ref = dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+        delta = datetime.now(timezone.utc) - ref
+        return max(0, delta.days)
+
+    @classmethod
+    def to_response_dto(cls, record: Analysis) -> AnalysisRecordResponse:
+        """Convert a 3NF Analysis ORM graph into the exact JSON contract expected by frontend."""
+        d = record.details
+        short_hash = (
+            f"{record.sha256_hash[:8]}...{record.sha256_hash[-8:]}"
+            if len(record.sha256_hash) > 16
+            else record.sha256_hash
+        )
+
+        classic_dto = ClassicResultSchema(
+            isForged=bool(d.classic_is_forged) if d else False,
+            copyMovePct=float(d.classic_copy_move_pct) if d else 0.0,
+            thresholdPct=float(d.classic_threshold_pct) if d else 15.0,
+            orbKeypoints=int(d.classic_orb_keypoints) if d else 0,
+            akazeKeypoints=int(d.classic_akaze_keypoints) if d else 0,
+            matches=int(d.classic_matched_points) if d else 0,
+            riskLabel=d.classic_risk_label if d else "Çok Düşük Risk",
+            overlayData=dict(d.classic_overlay_data) if d and d.classic_overlay_data else {},
+        )
+
+        ai_dto = AIResultSchema(
+            isAi=bool(d.ai_is_generated) if d else False,
+            xceptionFakePct=float(d.xception_fake_pct) if d else 0.0,
+            cnnFakePct=float(d.custom_cnn_fake_pct) if d else 0.0,
+            ensemblePct=float(d.ai_ensemble_pct) if d else 0.0,
+            verdict=d.ai_verdict if d else "Doğal / AI Üretimi Değil",
+            heatmapData=dict(d.heatmap_overlay_data) if d and d.heatmap_overlay_data else {},
+        )
+
+        tag_dtos = [
+            AITagItemSchema(
+                sourceContainer=t.source_container,
+                tagKey=t.tag_key,
+                tagValue=t.tag_value,
+                matchedTool=t.matched_tool,
+                severity=t.severity,
+            )
+            for t in record.ai_tags
+        ]
+
+        metadata_dto = MetadataResultSchema(
+            hasExif=record.has_exif,
+            hasAiTag=record.has_ai_tags,
+            shortStatus=record.metadata_short_status,
+            camera=d.camera_device if d else "Bilinmiyor",
+            software=d.software_traces if d else "Bulunmadı",
+            aiTagDetail=d.ai_tag_summary if d else "",
+            captureDate=(d.original_capture_date or "Mevcut Değil") if d else "Mevcut Değil",
+            tags=tag_dtos,
+        )
+
+        person_dtos = [
+            PersonItemSchema(
+                index=p.person_index,
+                label=p.person_label,
+                group=p.age_group,
+                age=float(p.estimated_age) if p.estimated_age is not None else None,
+                confidence=float(p.detection_confidence),
+                faceDetected=p.face_detected,
+                bboxNorm=BBoxNormSchema(
+                    x1=float(p.bbox_x1),
+                    y1=float(p.bbox_y1),
+                    x2=float(p.bbox_x2),
+                    y2=float(p.bbox_y2),
+                ),
+            )
+            for p in record.persons
+        ]
+
+        return AnalysisRecordResponse(
+            id=record.report_code,
+            dbId=str(record.id),
+            imageUrl=record.image_url,
+            filename=record.filename,
+            format=record.file_format,
+            sizeBytes=record.file_size_bytes,
+            width=record.width,
+            height=record.height,
+            dateLabel=cls._format_date(record.created_at),
+            daysAgo=cls._days_since(record.created_at),
+            sha256=short_hash,
+            verified=record.is_verified,
+            trustScore=float(record.trust_score),
+            deviceUsed=record.device_used,
+            processingTimeMs=record.processing_time_ms,
+            classic=classic_dto,
+            ai=ai_dto,
+            metadata=metadata_dto,
+            persons=person_dtos,
+            demographics=d.demographics_summary if d else "",
+            forensicSummary=d.forensic_summary if d else "",
+        )
+
+    def run_and_persist(
+        self,
+        *,
+        filename: str,
+        raw_bytes: bytes,
+        user_id: uuid.UUID | None = None,
+        analysis_mode: str = "standard",
+        save_to_db: bool = True,
+        min_confidence_pct: int | None = None,
+    ) -> AnalysisRecordResponse:
+        """Run full 6-stage verification pipeline and persist to Supabase PostgreSQL."""
+        started = time.perf_counter()
+
+        loaded = self._loader.load(filename, raw_bytes)
+        meta = self._metadata.scan(loaded)
+        classic = self._classic.analyze(loaded)
+        ai = self._ai_people.detect_ai_forgery(loaded, has_ai_tags=meta.has_ai_tags)
+        people = self._ai_people.detect_people_and_ages(loaded, min_confidence_pct=min_confidence_pct)
+
+        elapsed_ms = int(round((time.perf_counter() - started) * 1000))
+
+        # Compute overall authenticity trust score
+        penalty = (classic.copy_move_pct * 0.35) + (ai.ensemble_pct * 0.55) + (25.0 if meta.has_ai_tags else 0.0)
+        trust_score = round(max(5.0, min(99.5, 100.0 - penalty)), 1)
+        is_verified = (not classic.is_forged) and (not ai.is_ai_generated) and (not meta.has_ai_tags)
+
+        forensic_summary = (
+            "Görsel klasik görüntü işleme, metadata ve derin öğrenme modelleri ile taranmıştır. "
+            "Yapay zeka izi, copy-move sahteciliği veya meta manipülasyonu bulunmamıştır."
+            if is_verified
+            else "DİKKAT: Klasik copy-move analizi, yapay zeka modelleri veya dosya metadata taramasında "
+            "manipülasyon / sentetik üretim şüphesi saptandı."
+        )
+
+        report_code = self._generate_report_code()
+        analysis = Analysis(
+            report_code=report_code,
+            user_id=user_id,
+            filename=loaded.filename,
+            file_format=loaded.file_format,
+            file_size_bytes=loaded.file_size_bytes,
+            width=loaded.width,
+            height=loaded.height,
+            sha256_hash=loaded.sha256_hash,
+            image_url=loaded.preview_data_url,
+            is_verified=is_verified,
+            trust_score=Decimal(str(trust_score)),
+            person_count=people.person_count,
+            faces_detected=people.faces_detected,
+            has_exif=meta.has_exif,
+            has_ai_tags=meta.has_ai_tags,
+            metadata_short_status=meta.short_status,
+            analysis_mode=analysis_mode,
+            device_used=self._manager.device,
+            processing_time_ms=elapsed_ms,
+        )
+
+        details = AnalysisDetail(
+            classic_is_forged=classic.is_forged,
+            classic_copy_move_pct=Decimal(str(classic.copy_move_pct)),
+            classic_threshold_pct=Decimal(str(classic.threshold_pct)),
+            classic_orb_keypoints=classic.orb_keypoints,
+            classic_akaze_keypoints=classic.akaze_keypoints,
+            classic_matched_points=classic.matched_points,
+            classic_risk_label=classic.risk_label,
+            classic_overlay_data=classic.overlay_data,
+            ai_is_generated=ai.is_ai_generated,
+            xception_fake_pct=Decimal(str(ai.xception_fake_pct)),
+            custom_cnn_fake_pct=Decimal(str(ai.custom_cnn_fake_pct)),
+            ai_ensemble_pct=Decimal(str(ai.ensemble_pct)),
+            ai_verdict=ai.verdict,
+            heatmap_overlay_data=ai.heatmap_data,
+            camera_device=meta.camera_device,
+            software_traces=meta.software_traces,
+            ai_tag_summary=meta.ai_tag_summary,
+            original_capture_date=meta.original_capture_date,
+            raw_metadata=meta.raw_metadata,
+            demographics_summary=people.demographics_summary,
+            forensic_summary=forensic_summary,
+        )
+
+        person_rows = [
+            DetectedPerson(
+                person_index=p.index,
+                person_label=p.label,
+                age_group=p.age_group,
+                estimated_age=Decimal(str(p.estimated_age)) if p.estimated_age is not None else None,
+                detection_confidence=Decimal(str(p.confidence)),
+                face_detected=p.face_detected,
+                bbox_x1=Decimal(str(p.bbox_x1)),
+                bbox_y1=Decimal(str(p.bbox_y1)),
+                bbox_x2=Decimal(str(p.bbox_x2)),
+                bbox_y2=Decimal(str(p.bbox_y2)),
+            )
+            for p in people.persons
+        ]
+
+        tag_rows = [
+            DetectedAITag(
+                source_container=t.source_container,
+                tag_key=t.tag_key,
+                tag_value=t.tag_value,
+                matched_tool=t.matched_tool,
+                severity=t.severity,
+            )
+            for t in meta.tags
+        ]
+
+        if save_to_db:
+            persisted = self._repo.create_full_analysis(analysis, details, person_rows, tag_rows)
+            return self.to_response_dto(persisted)
+
+        analysis.id = uuid.uuid4()
+        analysis.created_at = datetime.now(timezone.utc)
+        analysis.details = details
+        analysis.persons = person_rows
+        analysis.ai_tags = tag_rows
+        return self.to_response_dto(analysis)
+
+    def get_history(
+        self,
+        *,
+        user_id: uuid.UUID | None = None,
+        query: str = "",
+        date_filter: str = "all",
+        status_filter: str = "all",
+        people_filter: str = "all",
+        page: int = 1,
+        page_size: int = 5,
+    ) -> HistoryListResponse:
+        total, verified, risk = self._repo.count_kpis(user_id=user_id)
+        records, total_filtered = self._repo.list_filtered(
+            user_id=user_id,
+            query=query,
+            date_filter=date_filter,
+            status_filter=status_filter,
+            people_filter=people_filter,
+            page=page,
+            page_size=page_size,
+        )
+        total_pages = max(1, math.ceil(total_filtered / max(1, page_size)))
+        return HistoryListResponse(
+            kpi=HistoryKpiSchema(total=total, verified=verified, risk=risk),
+            page=page,
+            page_size=page_size,
+            total_filtered=total_filtered,
+            total_pages=total_pages,
+            items=[self.to_response_dto(rec) for rec in records],
+        )
+
+    def get_detail(self, report_code: str) -> AnalysisRecordResponse:
+        record = self._repo.get_by_report_code(report_code)
+        return self.to_response_dto(record)

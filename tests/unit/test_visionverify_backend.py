@@ -1,0 +1,190 @@
+"""White-Box unit and integration tests for VisionVerify AI N-Tier backend."""
+
+import io
+
+from PIL import Image, PngImagePlugin
+import pytest
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from backend.api.routes.analyses import get_analysis_detail, list_analyses
+from backend.api.routes.auth import login, register, update_profile
+from backend.api.routes.health import get_health
+from backend.core.config import Settings
+from backend.core.exceptions import UnsupportedImageError
+from backend.core.model_manager import AIModelManager
+from backend.core.security import decode_access_token
+from backend.db.database import Base, _enable_sqlite_foreign_keys, reset_engine_for_testing
+from backend.repositories.analysis_repository import AnalysisRepository
+from backend.repositories.user_repository import UserRepository
+from backend.schemas.api_schemas import LoginRequest, RegisterRequest, UpdateProfileRequest
+from backend.services.analysis_orchestrator import AnalysisOrchestrator
+from backend.services.auth_service import AuthService
+from backend.services.classic_forgery_service import ClassicForgeryService
+from backend.services.image_loader_service import ImageLoaderService
+from backend.services.metadata_service import MetadataScannerService
+
+
+def _make_png_bytes(width: int = 240, height: int = 180, ai_param: str | None = None) -> bytes:
+    """Create a synthetic in-memory PNG with optional Stable Diffusion tEXt chunk."""
+    img = Image.new("RGB", (width, height), color=(35, 65, 95))
+    buf = io.BytesIO()
+    if ai_param:
+        png_info = PngImagePlugin.PngInfo()
+        png_info.add_text("parameters", ai_param)
+        img.save(buf, format="PNG", pnginfo=png_info)
+    else:
+        img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_singleton_model_manager_loads_once() -> None:
+    """White-Box: verify AIModelManager Singleton identity and single model load."""
+    AIModelManager.reset_for_testing()
+    settings = Settings(device_mode="cpu", use_fp16=True)
+    m1 = AIModelManager.get_instance(settings)
+    m2 = AIModelManager.get_instance(settings)
+
+    assert m1 is m2
+    assert m1.device == "cpu"
+    assert m1.fp16_enabled is False
+
+    calls = {"n": 0}
+
+    def loader() -> dict[str, int]:
+        calls["n"] += 1
+        return {"ok": 1}
+
+    assert m1.get_or_load("unit_model", loader) is m2.get_or_load("unit_model", loader)
+    assert calls["n"] == 1
+    AIModelManager.reset_for_testing()
+
+
+def test_image_loader_magic_bytes_validation() -> None:
+    """White-Box: verify valid PNG passes and non-image payload raises UnsupportedImageError."""
+    loader = ImageLoaderService(Settings(max_upload_mb=5))
+    loaded = loader.load("sample.png", _make_png_bytes())
+    assert loaded.file_format == "PNG"
+    assert loaded.width == 240
+    assert loaded.height == 180
+    assert len(loaded.sha256_hash) == 64
+
+    with pytest.raises(UnsupportedImageError):
+        loader.load("fake.jpg", b"this is not an image file")
+
+
+def test_metadata_scanner_detects_png_ai_tag_chunk() -> None:
+    """White-Box: verify MetadataScannerService detects Stable Diffusion tEXt chunk."""
+    loader = ImageLoaderService()
+    png_bytes = _make_png_bytes(ai_param="Steps: 30, Sampler: Euler a, Stable Diffusion XL")
+    loaded = loader.load("sd_output.png", png_bytes)
+
+    result = MetadataScannerService().scan(loaded)
+    assert result.has_ai_tags is True
+    assert any(t.source_container == "PNG_CHUNK" for t in result.tags)
+    assert "Stable Diffusion" in result.ai_tag_summary
+
+
+def test_classic_forgery_orb_akaze_service() -> None:
+    """White-Box: verify OpenCV ORB/AKAZE analysis executes cleanly on decoded image."""
+    loader = ImageLoaderService()
+    loaded = loader.load("clean.png", _make_png_bytes(320, 240))
+    result = ClassicForgeryService().analyze(loaded)
+    assert result.is_forged is False
+    assert 0.0 <= result.copy_move_pct <= 100.0
+    assert result.orb_keypoints >= 0
+    assert result.akaze_keypoints >= 0
+
+
+def test_full_ntier_auth_settings_and_analysis_persistence() -> None:
+    """White-Box integration: health -> register -> login -> settings -> analyze -> history -> detail."""
+    AIModelManager.reset_for_testing()
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
+    event.listen(engine, "connect", _enable_sqlite_foreign_keys)
+    import backend.db.models  # noqa: F401
+
+    Base.metadata.create_all(bind=engine)
+    reset_engine_for_testing(engine)
+    session_local = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
+    try:
+        with session_local() as session:
+            # 1. Health endpoint
+            health = get_health(session=session)
+            assert health.status == "ok"
+            assert health.database_connected is True
+
+            # 2. Auth register & login
+            auth_service = AuthService(UserRepository(session))
+            reg = register(
+                RegisterRequest(
+                    full_name="Emir Can Tahtalıoğlu",
+                    email="242804011@ogr.cbu.edu.tr",
+                    password="Vision2026!",
+                ),
+                service=auth_service,
+            )
+            claims = decode_access_token(reg.access_token)
+            assert claims["email"] == "242804011@ogr.cbu.edu.tr"
+
+            logged_in = login(
+                LoginRequest(email="242804011@ogr.cbu.edu.tr", password="Vision2026!"),
+                service=auth_service,
+            )
+            assert logged_in.user.id == reg.user.id
+
+            # 3. Settings update
+            user_entity = auth_service.get_user(reg.user.id)
+            updated = update_profile(
+                UpdateProfileRequest(
+                    full_name="Emir Can T.",
+                    email="242804011@ogr.cbu.edu.tr",
+                    auto_pdf_report=True,
+                    save_history=True,
+                    email_notifications=False,
+                    default_analysis_mode="forensic",
+                ),
+                current_user=user_entity,
+                service=auth_service,
+            )
+            assert updated.full_name == "Emir Can T."
+            assert updated.preferences.default_analysis_mode == "forensic"
+
+            # 4. Run full 6-stage analysis & persist across 4 normalized tables
+            orchestrator = AnalysisOrchestrator(AnalysisRepository(session))
+            created = orchestrator.run_and_persist(
+                filename="kampus_test.png",
+                raw_bytes=_make_png_bytes(320, 240),
+                user_id=user_entity.id,
+                analysis_mode="forensic",
+            )
+            assert created.filename == "kampus_test.png"
+            assert created.format == "PNG"
+
+            # 5. History route with KPI & pagination
+            history = list_analyses(
+                q="kampus",
+                date="all",
+                status="all",
+                people="all",
+                page=1,
+                page_size=5,
+                current_user=user_entity,
+                orchestrator=orchestrator,
+            )
+            assert history.kpi.total == 1
+            assert history.items[0].id == created.id
+
+            # 6. Detail route by report_code
+            detail = get_analysis_detail(report_code=created.id, orchestrator=orchestrator)
+            assert detail.id == created.id
+            assert detail.filename == "kampus_test.png"
+    finally:
+        reset_engine_for_testing(None)
+        AIModelManager.reset_for_testing()

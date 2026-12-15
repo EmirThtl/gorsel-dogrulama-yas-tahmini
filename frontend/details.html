@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0B0F17">
+  <title>VisionVerify AI — Analiz Detayları</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400..600,0..1,0" rel="stylesheet">
+
+  <link rel="stylesheet" href="./css/common.css">
+  <link rel="stylesheet" href="./css/details.css">
+</head>
+<body class="auth-pending">
+  <header class="topbar" role="banner">
+    <div class="topbar-inner">
+      <a href="index.html" class="brand">
+        <span class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 36 36" fill="none">
+            <path d="M5 12V7.5A2.5 2.5 0 0 1 7.5 5H12" stroke="#38BDF8" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M24 5H28.5A2.5 2.5 0 0 1 31 7.5V12" stroke="#8B5CF6" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M31 24V28.5A2.5 2.5 0 0 1 28.5 31H24" stroke="#8B5CF6" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M12 31H7.5A2.5 2.5 0 0 1 5 28.5V24" stroke="#38BDF8" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M8.5 18C11.2 13.4 14.4 11.5 18 11.5C21.6 11.5 24.8 13.4 27.5 18C24.8 22.6 21.6 24.5 18 24.5C14.4 24.5 11.2 22.6 8.5 18Z" stroke="#38BDF8" stroke-width="2.1"/>
+            <circle cx="18" cy="18" r="3.2" stroke="#A855F7" stroke-width="2"/>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <span class="brand-name">VisionVerify AI</span>
+          <span class="brand-sub">Görsel Doğrulama &amp; Yaş Analizi</span>
+        </div>
+      </a>
+
+      <nav class="main-nav" aria-label="Ana menü">
+        <a href="index.html" class="nav-link">
+          <span class="material-symbols-rounded" aria-hidden="true">grid_view</span>
+          <span>Analiz Paneli</span>
+        </a>
+        <a href="history.html" class="nav-link active">
+          <span class="material-symbols-rounded" aria-hidden="true">history</span>
+          <span>Analiz Geçmişi</span>
+        </a>
+        <a href="settings.html" class="nav-link">
+          <span class="material-symbols-rounded" aria-hidden="true">settings</span>
+          <span>Hesap &amp; Ayarlar</span>
+        </a>
+      </nav>
+
+      <div class="topbar-user">
+        <a href="settings.html" class="user-chip">
+          <img id="nav-user-avatar" class="user-avatar" alt="Kullanıcı profili">
+          <div class="user-meta">
+            <span id="nav-user-name" class="user-name">Yükleniyor...</span>
+            <span id="nav-user-role" class="user-role-pill">Oturum Açık</span>
+          </div>
+        </a>
+        <button id="btn-logout" type="button" class="btn btn-outline btn-sm" data-testid="btn-logout">
+          <span class="material-symbols-rounded" aria-hidden="true">logout</span>
+          <span>Çıkış</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div id="toast-banner" class="toast-banner hidden" role="alert" aria-live="polite">
+    <span id="toast-icon" class="material-symbols-rounded" aria-hidden="true">info</span>
+    <span id="toast-message"></span>
+    <button id="btn-close-toast" type="button" class="icon-btn" aria-label="Bildirimi kapat">
+      <span class="material-symbols-rounded" aria-hidden="true">close</span>
+    </button>
+  </div>
+
+  <main class="app-shell">
+    <nav class="breadcrumb" aria-label="Sayfa yolu">
+      <a href="history.html">Analiz Geçmişi</a>
+      <span aria-hidden="true">&gt;</span>
+      <span id="detail-breadcrumb-id">Detaylı Rapor: #VV-2026-0042</span>
+    </nav>
+
+    <div class="detail-head-row">
+      <div>
+        <h1 id="detail-heading" class="page-title">Analiz Detayları • #VV-2026-0042</h1>
+        <p id="detail-meta-line" class="page-subtitle mono-sub"></p>
+      </div>
+
+      <div class="detail-actions">
+        <button id="btn-detail-pdf" type="button" class="btn btn-primary btn-sm">
+          <span class="material-symbols-rounded" aria-hidden="true">download</span>
+          <span>PDF Raporu İndir</span>
+        </button>
+        <button id="btn-detail-json" type="button" class="btn btn-outline btn-sm">
+          <span class="material-symbols-rounded" aria-hidden="true">code</span>
+          <span>JSON Çıktısı</span>
+        </button>
+        <a href="history.html" class="btn btn-outline btn-sm">
+          <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
+          <span>Geri Dön</span>
+        </a>
+      </div>
+    </div>
+
+    <div class="detail-grid">
+      <!-- Left Evidence Column -->
+      <article class="panel-card">
+        <h2 class="panel-heading">Kanıt Görseli &amp; İnceleme Katmanları</h2>
+
+        <div class="evidence-canvas-wrap">
+          <canvas id="detail-canvas" class="evidence-canvas"></canvas>
+        </div>
+
+        <div class="segmented-bar" role="tablist" aria-label="Kanıt katman seçimi">
+          <button type="button" class="seg-btn" data-detail-layer="original">Orijinal</button>
+          <button type="button" class="seg-btn active" data-detail-layer="faces">Yüz Tespiti (Aktif)</button>
+          <button type="button" class="seg-btn" data-detail-layer="copymove">Copy-Move Eşleşme Haritası</button>
+          <button type="button" class="seg-btn" data-detail-layer="keypoints">Öznitelik Noktaları</button>
+        </div>
+
+        <div id="detail-spec-strip" class="spec-strip"></div>
+      </article>
+
+      <!-- Right Deep Forensic Findings -->
+      <article class="panel-card">
+        <h2 class="panel-heading">Derinlemesine Adli Bulgular</h2>
+
+        <div id="detail-summary-box" class="forensic-summary forensic-summary--safe">
+          <div class="forensic-summary-top">
+            <strong>Adli Özet Raporu</strong>
+            <span id="detail-summary-badge" class="status-badge status-badge--safe"></span>
+          </div>
+          <p id="detail-summary-text"></p>
+        </div>
+
+        <div class="sub-card">
+          <h3 class="finding-title">1. Klasik Görüntü İşleme (ORB &amp; AKAZE)</h3>
+          <div class="sub-card-split">
+            <div class="sub-card-lines">
+              <p>Copy-Move Analizi: <strong id="detail-classic-rate"></strong></p>
+              <p>Anahtar Nokta Yoğunluğu: <strong id="detail-classic-points"></strong></p>
+            </div>
+            <svg class="detail-signal-svg" viewBox="0 0 110 38" aria-hidden="true">
+              <rect x="0.5" y="0.5" width="109" height="37" rx="4" fill="rgba(13,17,23,0.7)" stroke="rgba(148,163,184,0.18)"/>
+              <path d="M6 31 L20 31 L26 8 L33 31 L56 30 L72 28 L88 30 L104 31" fill="none" stroke="#38BDF8" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </div>
+        </div>
+
+        <div class="sub-card">
+          <h3 class="finding-title">2. Yapay Zeka Sahtecilik Tespiti</h3>
+          <div class="dual-bars">
+            <div class="bar-item">
+              <div class="bar-item-head">
+                <span>Xception Deepfake Modeli:</span>
+                <strong id="detail-xception-label" class="mono"></strong>
+              </div>
+              <div class="bar-track"><div id="detail-xception-bar" class="bar-fill"></div></div>
+            </div>
+            <div class="bar-item">
+              <div class="bar-item-head">
+                <span>Özel CNN Sahtecilik Modeli:</span>
+                <strong id="detail-cnn-label" class="mono"></strong>
+              </div>
+              <div class="bar-track"><div id="detail-cnn-bar" class="bar-fill"></div></div>
+            </div>
+          </div>
+          <p class="finding-verdict">Karar: <strong id="detail-ai-verdict"></strong></p>
+        </div>
+
+        <div class="sub-card">
+          <h3 class="finding-title">3. Metadata &amp; AI Tag Analizi</h3>
+          <dl id="detail-meta-grid" class="meta-kv-grid"></dl>
+        </div>
+
+        <div class="sub-card">
+          <h3 class="finding-title">4. Kişi &amp; Yaş Tahmin Kırılımı</h3>
+          <div id="detail-people-cards" class="detail-people-grid"></div>
+          <p id="detail-demographics" class="demographics-note"></p>
+        </div>
+      </article>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js" defer></script>
+  <script src="./js/common.js?v=20261215b" defer></script>
+  <script src="./js/details.js?v=20261215b" defer></script>
+</body>
+</html>

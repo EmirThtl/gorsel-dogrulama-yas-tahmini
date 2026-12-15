@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: visionverify-api
+    runtime: python
+    region: frankfurt
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: LIGHTWEIGHT_MODE
+        value: "true"
+      - key: DEVICE_MODE
+        value: cpu
+      - key: CORS_ORIGINS
+        value: https://emirthtl.me,https://emirthtl.github.io
+      - key: SUPABASE_URL
+        value: https://tepfxzqxaeaqvcutxaga.supabase.co
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET_KEY
+        generateValue: true
