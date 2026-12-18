@@ -25,6 +25,7 @@ from backend.services.ai_and_people_service import AIForgeryAndPeopleService
 from backend.services.classic_forgery_service import ClassicForgeryService
 from backend.services.image_loader_service import ImageLoaderService
 from backend.services.metadata_service import MetadataScannerService
+from backend.services.storage_service import StorageService
 
 
 class AnalysisOrchestrator:
@@ -37,6 +38,7 @@ class AnalysisOrchestrator:
         self._metadata = MetadataScannerService()
         self._classic = ClassicForgeryService(self._settings)
         self._ai_people = AIForgeryAndPeopleService(self._settings)
+        self._storage = StorageService(self._settings)
         self._manager = AIModelManager.get_instance(self._settings)
 
     def _generate_report_code(self) -> str:
@@ -185,6 +187,13 @@ class AnalysisOrchestrator:
         )
 
         report_code = self._generate_report_code()
+        owner_folder = str(user_id) if user_id is not None else "public"
+        storage_url = self._storage.upload_image(
+            image_bytes=loaded.preview_jpeg_bytes,
+            object_path=f"{owner_folder}/{report_code}.jpg",
+            content_type="image/jpeg",
+        )
+
         analysis = Analysis(
             report_code=report_code,
             user_id=user_id,
@@ -194,7 +203,7 @@ class AnalysisOrchestrator:
             width=loaded.width,
             height=loaded.height,
             sha256_hash=loaded.sha256_hash,
-            image_url=loaded.preview_data_url,
+            image_url=storage_url,
             is_verified=is_verified,
             trust_score=Decimal(str(trust_score)),
             person_count=people.person_count,

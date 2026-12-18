@@ -2,24 +2,15 @@
 
 /**
  * VisionVerify AI — Protected Analysis Dashboard Controller (index.html)
- * Protected by Supabase Auth Guard; uses local preview simulation until Python AI backend is activated.
+ * Connects live to https://api.emirthtl.me with Supabase Auth Bearer JWT.
  */
 
 (function initDashboardPage(VV) {
   const RING_CIRCUMFERENCE = 106.8;
-  const SCAN_PHASES = Object.freeze([
-    { pct: 24, label: "EXIF & C2PA Taraması..." },
-    { pct: 52, label: "ORB / AKAZE Analizi..." },
-    { pct: 78, label: "Xception & CNN Çıkarımı..." },
-    { pct: 100, label: "Scanning... %100" },
-  ]);
-
   const pageState = {
     authCtx: null,
     currentRecord: null,
     pendingFile: null,
-    pendingImageUrl: null,
-    pendingDims: { width: 1920, height: 1280 },
     activeLayer: "faces",
     isAnalyzing: false,
   };
@@ -75,10 +66,14 @@
     arcEl.style.stroke = fakePct >= 50 ? "#EF4444" : fakePct >= 20 ? "#F59E0B" : "#10B981";
   }
 
-  function renderRecentList() {
+  function renderRecentList(items) {
     dom.recentList.replaceChildren();
-    const userId = pageState.authCtx?.user?.id;
-    VV.demoStore.getRecords(userId).slice(0, 3).forEach((rec) => {
+    if (!items || items.length === 0) {
+      dom.recentList.appendChild(VV.createEl("li", "recent-status", "Henüz analiz kaydı yok."));
+      return;
+    }
+
+    items.slice(0, 3).forEach((rec) => {
       const li = document.createElement("li");
       const link = VV.createEl("a", "recent-item");
       link.href = `details.html?id=${encodeURIComponent(rec.id)}`;
@@ -99,8 +94,25 @@
     });
   }
 
+  function renderEmptyState() {
+    dom.fileLabel.textContent = "Henüz görsel seçilmedi";
+    dom.resTag.textContent = "Bekleniyor";
+    dom.verdictTitle.textContent = "ANALİZ BEKLENİYOR";
+    dom.verdictSub.textContent = "Sol panelden bir görsel yükleyip 'Analizi Başlat' butonuna basın.";
+    dom.classicScore.textContent = "—";
+    dom.classicMatches.textContent = "0 eşleşme";
+    dom.xceptionVal.textContent = "—";
+    dom.cnnVal.textContent = "—";
+    dom.metaExif.textContent = "—";
+    dom.metaAiTag.textContent = "—";
+    dom.peopleTotal.textContent = "0 Kişi";
+    dom.peopleLines.replaceChildren();
+    VV.drawEmptyCanvas(dom.canvas, "Sol panelden görsel yükleyin ve Analizi Başlat'a tıklayın");
+  }
+
   function renderRecord(record) {
     if (!record) {
+      renderEmptyState();
       return;
     }
     pageState.currentRecord = record;
@@ -137,18 +149,22 @@
 
     dom.peopleTotal.textContent = `${record.persons.length} Kişi`;
     dom.peopleLines.replaceChildren();
-    record.persons.forEach((p) => {
-      dom.peopleLines.appendChild(VV.createEl("p", "", `Kişi ${p.index}: ~${p.age} Yaş (${p.group})`));
-    });
+    if (record.persons.length === 0) {
+      dom.peopleLines.appendChild(VV.createEl("p", "", "Görselde kişi tespit edilmedi."));
+    } else {
+      record.persons.forEach((p) => {
+        const ageText = p.age !== null && p.age !== undefined ? `~${Math.round(p.age)} Yaş` : "Yüz Yok";
+        dom.peopleLines.appendChild(VV.createEl("p", "", `Kişi ${p.index}: ${ageText} (${p.group})`));
+      });
+    }
 
     dom.ageBars.replaceChildren();
     [14, 22, 34, 40, 28, 18, 12].forEach((h, idx) => {
       const bar = VV.createEl("span", "mini-bar");
-      bar.style.height = `${record.persons.length > 1 && idx === 3 ? 42 : h}px`;
+      bar.style.height = `${record.persons.length > 0 && idx === 3 ? 42 : h}px`;
       dom.ageBars.appendChild(bar);
     });
 
-    renderRecentList();
     VV.renderForensicCanvas(dom.canvas, record, pageState.activeLayer, false);
   }
 
@@ -160,22 +176,12 @@
     const validExt = VV.config.allowedExtensions.includes(ext);
     const validMime = !file.type || VV.config.allowedMimeTypes.includes(file.type.toLowerCase());
     if (!validExt || !validMime) {
-      return `Desteklenmeyen dosya formatı (.${ext || "?"}). Yalnızca JPEG, PNG ve GIF kabul edilir.`;
+      return `Desteklenmeyen dosya formatı (.${ext || "?"}). Yalnızca JPEG, PNG, GIF ve WEBP kabul edilir.`;
     }
     if (file.size > VV.config.maxUploadBytes) {
       return `Dosya boyutu 15 MB sınırını aşıyor (${VV.formatBytes(file.size)}).`;
     }
     return null;
-  }
-
-  function compressForPreview(img) {
-    const maxSide = 760;
-    const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
-    const c = document.createElement("canvas");
-    c.width = Math.round(img.naturalWidth * scale);
-    c.height = Math.round(img.naturalHeight * scale);
-    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-    return c.toDataURL("image/jpeg", 0.82);
   }
 
   function handleFileSelection(file) {
@@ -185,109 +191,79 @@
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const rawUrl = String(reader.result || "");
-      const img = new Image();
-      img.onload = () => {
-        pageState.pendingFile = file;
-        pageState.pendingImageUrl = compressForPreview(img);
-        pageState.pendingDims = { width: img.naturalWidth, height: img.naturalHeight };
-
-        dom.fileLabel.textContent = `${file.name} • ${VV.formatBytes(file.size)}`;
-        dom.resTag.textContent = `${img.naturalWidth} × ${img.naturalHeight} px`;
-        dom.canvas.width = img.naturalWidth;
-        dom.canvas.height = img.naturalHeight;
-        dom.canvas.getContext("2d").drawImage(img, 0, 0);
-        VV.showToast(`${file.name} yüklendi. 'Analizi Başlat' ile önizleyebilirsiniz.`, "info");
-      };
-      img.onerror = () => VV.showToast("Görsel dosyası okunamadı.", "error");
-      img.src = rawUrl;
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      pageState.pendingFile = file;
+      dom.fileLabel.textContent = `${file.name} • ${VV.formatBytes(file.size)}`;
+      dom.resTag.textContent = `${img.naturalWidth} × ${img.naturalHeight} px`;
+      dom.canvas.width = img.naturalWidth;
+      dom.canvas.height = img.naturalHeight;
+      dom.canvas.getContext("2d").drawImage(img, 0, 0);
+      VV.showToast(`${file.name} hazır. 'Analizi Başlat' ile canlı sunucuda analiz edebilirsiniz.`, "info");
     };
-    reader.readAsDataURL(file);
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      VV.showToast("Görsel dosyası okunamadı.", "error");
+    };
+    img.src = objectUrl;
   }
 
-  function buildPreviewRecord(file, imageUrl, dims) {
-    const ext = VV.getExtension(file.name).toUpperCase();
-    const suspicious = file.name.toLowerCase().includes("ai") || file.name.toLowerCase().includes("fake");
-    const userId = pageState.authCtx?.user?.id;
-    const count = VV.demoStore.getRecords(userId).length;
-    const id = `VV-2026-00${43 + count}`;
-
-    return {
-      id,
-      imageUrl,
-      filename: file.name,
-      format: ext === "JPG" ? "JPEG" : ext,
-      sizeBytes: file.size,
-      width: dims.width,
-      height: dims.height,
-      dateLabel: VV.formatDateStamp(new Date()),
-      daysAgo: 0,
-      sha256: VV.makeShortHash(`${file.name}-${file.size}-${Date.now()}`),
-      verified: !suspicious,
-      trustScore: suspicious ? 46.2 : 94.1,
-      classic: {
-        isForged: suspicious,
-        copyMovePct: suspicious ? 22.8 : 1.7,
-        thresholdPct: 15.0,
-        matches: suspicious ? 134 : 49,
-        riskLabel: suspicious ? "Manipülasyon Şüphesi" : "Çok Düşük Risk",
-      },
-      ai: {
-        isAi: suspicious,
-        xceptionFakePct: suspicious ? 76.5 : 2.1,
-        cnnFakePct: suspicious ? 69.8 : 2.9,
-        verdict: suspicious ? "AI Üretimi / Manipülasyon Şüphesi" : "Doğal / AI Üretimi Değil",
-      },
-      metadata: {
-        hasExif: !suspicious,
-        hasAiTag: suspicious,
-        shortStatus: suspicious ? "EXIF Yok • AI Manipülasyon İzi" : "EXIF Var • AI İzi Yok",
-        camera: suspicious ? "Bilinmiyor" : "Standart Kamera / Mobil Sensör",
-        software: suspicious ? "Stable Diffusion / Generative AI" : "Bulunmadı (Müdahale yok)",
-        aiTagDetail: suspicious ? "PNG/XMP bloğunda AI üretici parametresi bulundu" : "Tarandı, AI üretici imzası bulunmadı (Doğal)",
-        captureDate: VV.formatDateStamp(new Date()),
-      },
-      persons: [
-        { index: 1, label: "Kişi #01", group: "Genç Yetişkin", age: 24, confidence: 95.2, bboxNorm: { x1: 0.24, y1: 0.22, x2: 0.44, y2: 0.56 } },
-        { index: 2, label: "Kişi #02", group: "Genç Yetişkin", age: 28, confidence: 91.4, bboxNorm: { x1: 0.54, y1: 0.26, x2: 0.74, y2: 0.58 } },
-      ],
-      demographics: "Genç Yetişkin Grubu (18-30 Yaş)",
-      forensicSummary: "Not: Python AI motoru bir sonraki aşamada bağlanacaktır; şu an önizleme simülasyon sonucu gösterilmektedir.",
-    };
+  async function loadInitialFromBackend() {
+    try {
+      const res = await VV.api.listAnalyses({ page: 1, pageSize: 3 });
+      renderRecentList(res.items);
+      renderRecord(res.items[0] || null);
+    } catch {
+      renderRecentList([]);
+      renderEmptyState();
+      VV.showToast("API sunucusu (api.emirthtl.me) bekleniyor; kurulum sonrası canlı analiz aktif olacak.", "info");
+    }
   }
 
   async function runAnalysis() {
     if (pageState.isAnalyzing) {
       return;
     }
+    if (!pageState.pendingFile) {
+      VV.showToast("Lütfen önce sol panelden bir görsel yükleyin.", "info");
+      return;
+    }
+
     pageState.isAnalyzing = true;
     dom.btnAnalyze.disabled = true;
     dom.btnAnalyzeText.textContent = "Analiz Ediliyor...";
     dom.scanHud.classList.remove("hidden");
+    dom.scanStep.textContent = "api.emirthtl.me sunucusuna gönderiliyor...";
+    dom.scanPct.textContent = "%35";
+    dom.scanFill.style.width = "35%";
 
     try {
-      for (const phase of SCAN_PHASES) {
-        dom.scanStep.textContent = phase.label;
-        dom.scanPct.textContent = `%${phase.pct}`;
-        dom.scanFill.style.width = `${phase.pct}%`;
-        await VV.delay(280);
-      }
+      const prefs = pageState.authCtx?.preferences || {};
+      dom.scanStep.textContent = "ORB/AKAZE, AI & Yaş analizi çalışıyor...";
+      dom.scanPct.textContent = "%75";
+      dom.scanFill.style.width = "75%";
 
-      let record = pageState.currentRecord;
-      if (pageState.pendingFile && pageState.pendingImageUrl) {
-        record = buildPreviewRecord(pageState.pendingFile, pageState.pendingImageUrl, pageState.pendingDims);
-        if (pageState.authCtx?.preferences?.save_history !== false) {
-          VV.demoStore.addRecord(pageState.authCtx.user.id, record);
-        }
-        pageState.pendingFile = null;
-        pageState.pendingImageUrl = null;
-      }
+      const record = await VV.api.analyzeImage(
+        pageState.pendingFile,
+        prefs.default_analysis_mode || "standard",
+        prefs.save_history !== false
+      );
 
+      dom.scanStep.textContent = "Supabase Storage & DB kaydı tamamlandı";
+      dom.scanPct.textContent = "%100";
+      dom.scanFill.style.width = "100%";
+
+      pageState.pendingFile = null;
       setLayer("faces");
       renderRecord(record);
-      VV.showToast(`Önizleme analizi tamamlandı: ${record.filename}`, "success");
+
+      const history = await VV.api.listAnalyses({ page: 1, pageSize: 3 });
+      renderRecentList(history.items);
+      VV.showToast(`Canlı analiz tamamlandı ve kaydedildi: #${record.id}`, "success");
+    } catch (err) {
+      VV.showToast(err.message || "Analiz sunucusuna ulaşılamadı.", "error");
     } finally {
       pageState.isAnalyzing = false;
       dom.btnAnalyze.disabled = false;
@@ -363,6 +339,6 @@
     pageState.authCtx = authCtx;
     cacheDom();
     wireEvents();
-    renderRecord(VV.demoStore.getRecords(authCtx.user.id)[0]);
+    await loadInitialFromBackend();
   });
 })(window.VV);

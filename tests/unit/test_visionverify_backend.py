@@ -166,6 +166,8 @@ def test_full_ntier_auth_settings_and_analysis_persistence() -> None:
             )
             assert created.filename == "kampus_test.png"
             assert created.format == "PNG"
+            assert not created.imageUrl.startswith("data:image/")
+            assert created.imageUrl.startswith(("storage://", "https://"))
 
             # 5. History route with KPI & pagination
             history = list_analyses(

@@ -1,6 +1,5 @@
-"""User Story 1: Image magic-bytes validation, decoding, SHA-256 hashing, and preview encoding."""
+"""User Story 1: Image magic-bytes validation, decoding, SHA-256 hashing, and JPEG compression."""
 
-import base64
 from dataclasses import dataclass
 import hashlib
 import io
@@ -32,7 +31,7 @@ class LoadedImage:
     raw_bytes: bytes
     rgb_array: np.ndarray
     pil_image: Image.Image
-    preview_data_url: str
+    preview_jpeg_bytes: bytes
 
 
 class ImageLoaderService:
@@ -52,14 +51,13 @@ class ImageLoaderService:
         return None
 
     @staticmethod
-    def _build_preview_data_url(rgb_image: Image.Image, max_side: int = 760) -> str:
-        """Create a compact JPEG data URL for fast archival preview across pages."""
+    def _encode_preview_jpeg(rgb_image: Image.Image, max_side: int = 1280) -> bytes:
+        """Create a compact RGB JPEG byte buffer for Supabase Storage upload."""
         copy = rgb_image.copy()
         copy.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
         buffer = io.BytesIO()
-        copy.save(buffer, format="JPEG", quality=82, optimize=True)
-        encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
-        return f"data:image/jpeg;base64,{encoded}"
+        copy.save(buffer, format="JPEG", quality=85, optimize=True)
+        return buffer.getvalue()
 
     def load(self, filename: str, raw_bytes: bytes) -> LoadedImage:
         """Validate size & magic bytes, decode first frame (GIF-safe), and compute SHA-256."""
@@ -85,7 +83,7 @@ class ImageLoaderService:
             raise UnsupportedImageError("Görsel dosyası bozuk veya çözümlenemedi.") from exc
 
         sha256_hex = hashlib.sha256(raw_bytes).hexdigest()
-        preview_url = self._build_preview_data_url(rgb_image)
+        preview_bytes = self._encode_preview_jpeg(rgb_image)
 
         return LoadedImage(
             filename=filename or f"upload.{detected_format.lower()}",
@@ -97,5 +95,5 @@ class ImageLoaderService:
             raw_bytes=raw_bytes,
             rgb_array=rgb_array,
             pil_image=rgb_image,
-            preview_data_url=preview_url,
+            preview_jpeg_bytes=preview_bytes,
         )

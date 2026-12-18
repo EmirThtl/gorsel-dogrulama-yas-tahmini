@@ -2,6 +2,7 @@
 
 /**
  * VisionVerify AI — Protected Forensic Analysis Details Controller (details.html)
+ * Connects live to GET https://api.emirthtl.me/api/analyses/{report_code}.
  */
 
 (function initDetailsPage(VV) {
@@ -51,11 +52,12 @@
     dom.metaLine.textContent =
       `Dosya: ${rec.filename} (${VV.formatBytes(rec.sizeBytes)}) • Tarih: ${rec.dateLabel} • SHA-256 Hash: ${rec.sha256} • Durum: ${statusText}`;
 
+    const facesFound = rec.persons.filter((p) => p.faceDetected !== false).length;
     dom.specStrip.replaceChildren();
     [
       ["Görüntü Boyutu:", `${rec.width}x${rec.height} px`],
       ["YOLOv8 İnsan Tespiti:", String(rec.persons.length)],
-      ["Algılanan Yüz:", String(rec.persons.length)],
+      ["Algılanan Yüz:", String(facesFound)],
     ].forEach(([label, value]) => {
       const item = document.createElement("span");
       item.append(document.createTextNode(`${label} `), VV.createEl("strong", "", value));
@@ -96,23 +98,52 @@
     });
 
     dom.peopleCards.replaceChildren();
-    rec.persons.forEach((p) => {
-      const card = VV.createEl("div", "detail-person-card");
-      const thumb = VV.createEl("img", "detail-person-thumb");
-      thumb.src = rec.imageUrl;
-      thumb.alt = p.label;
+    if (rec.persons.length === 0) {
+      dom.peopleCards.appendChild(VV.createEl("p", "demographics-note", "Görselde kişi tespit edilmedi."));
+    } else {
+      rec.persons.forEach((p) => {
+        const card = VV.createEl("div", "detail-person-card");
+        const thumb = VV.createEl("img", "detail-person-thumb");
+        thumb.src = rec.imageUrl;
+        thumb.alt = p.label;
 
-      const info = VV.createEl("div", "detail-person-info");
-      info.append(
-        VV.createEl("strong", "", `${p.label}: ${p.group}`),
-        VV.createEl("span", "", `Tahmini Yaş: ~${p.age} (Güven: %${Number(p.confidence).toFixed(1)})`)
-      );
-      card.append(thumb, info);
-      dom.peopleCards.appendChild(card);
-    });
+        const ageText = p.age !== null && p.age !== undefined ? `~${Math.round(p.age)}` : "Yüz Yok";
+        const info = VV.createEl("div", "detail-person-info");
+        info.append(
+          VV.createEl("strong", "", `${p.label}: ${p.group}`),
+          VV.createEl("span", "", `Tahmini Yaş: ${ageText} (Güven: %${Number(p.confidence).toFixed(1)})`)
+        );
+        card.append(thumb, info);
+        dom.peopleCards.appendChild(card);
+      });
+    }
     dom.demographics.textContent = `Demographics: ${rec.demographics}`;
 
     VV.renderForensicCanvas(dom.canvas, rec, activeLayer, true);
+  }
+
+  async function loadRecord() {
+    const params = new URLSearchParams(window.location.search);
+    const requestedId = params.get("id");
+    try {
+      let record = null;
+      if (requestedId) {
+        record = await VV.api.getAnalysisDetail(requestedId);
+      } else {
+        const list = await VV.api.listAnalyses({ page: 1, pageSize: 1 });
+        record = list.items[0] || null;
+      }
+
+      if (!record) {
+        dom.summaryText.textContent = "Veritabanında görüntülenecek analiz kaydı bulunamadı.";
+        VV.drawEmptyCanvas(dom.canvas, "Henüz analiz kaydı yok");
+        return;
+      }
+      renderDetails(record);
+    } catch (err) {
+      dom.summaryText.textContent = err.message || "Analiz detayı sunucudan alınamadı.";
+      VV.drawEmptyCanvas(dom.canvas, "API sunucusuna (api.emirthtl.me) bağlanılamadı");
+    }
   }
 
   document.addEventListener("DOMContentLoaded", async () => {
@@ -122,9 +153,7 @@
     }
 
     cacheDom();
-    const params = new URLSearchParams(window.location.search);
-    const requestedId = params.get("id");
-    renderDetails(VV.demoStore.getRecordById(authCtx.user.id, requestedId));
+    await loadRecord();
 
     dom.btnJson.addEventListener("click", () => VV.exportJson(currentRecord));
     dom.btnPdf.addEventListener("click", () => VV.exportPdf(currentRecord));

@@ -9,10 +9,35 @@
   const SUPABASE_URL = "https://tepfxzqxaeaqvcutxaga.supabase.co";
   const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_ZrwibjDifqoSXdyjQkLLZg_3GoMOCs3";
 
+  function resolveApiBaseUrl() {
+    try {
+      const override = localStorage.getItem("vv_api_base_url");
+      if (override && override.trim()) {
+        return override.trim().replace(/\/+$/, "");
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    if (globalScope.VISIONVERIFY_API_URL) {
+      return String(globalScope.VISIONVERIFY_API_URL).replace(/\/+$/, "");
+    }
+    const host = window.location.hostname;
+    if (host === "emirthtl.me" || host === "www.emirthtl.me" || host === "emirthtl.github.io") {
+      return "https://api.emirthtl.me";
+    }
+    if (window.location.protocol === "file:") {
+      return "http://127.0.0.1:8000";
+    }
+    return "";
+  }
+
   const API_CONFIG = Object.freeze({
+    get apiBaseUrl() {
+      return resolveApiBaseUrl();
+    },
     maxUploadBytes: 15 * 1024 * 1024,
-    allowedExtensions: Object.freeze(["jpg", "jpeg", "png", "gif"]),
-    allowedMimeTypes: Object.freeze(["image/jpeg", "image/png", "image/gif"]),
+    allowedExtensions: Object.freeze(["jpg", "jpeg", "png", "gif", "webp"]),
+    allowedMimeTypes: Object.freeze(["image/jpeg", "image/png", "image/gif", "image/webp"]),
     pageSize: 5,
   });
 
@@ -653,6 +678,7 @@
     }
     return new Promise((resolve, reject) => {
       const img = new Image();
+      img.crossOrigin = "anonymous";
       img.onload = () => {
         imageCache.set(url, img);
         resolve(img);
@@ -845,9 +871,88 @@
     window.print();
   }
 
+  async function backendRequest(path, options) {
+    const opts = options || {};
+    const headers = new Headers(opts.headers || {});
+    try {
+      const sb = getSupabase();
+      const { data } = await sb.auth.getSession();
+      const token = data?.session?.access_token;
+      if (token) {
+        headers.set("Authorization", `Bearer ${token}`);
+      }
+    } catch {
+      // Proceed without token if session unavailable
+    }
+
+    const response = await fetch(`${API_CONFIG.apiBaseUrl}${path}`, {
+      method: opts.method || "GET",
+      headers,
+      body: opts.body,
+    });
+
+    if (response.status === 204) {
+      return null;
+    }
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const err = new Error(payload.detail || `API hatası (HTTP ${response.status}).`);
+      err.status = response.status;
+      throw err;
+    }
+    return payload;
+  }
+
+  const api = {
+    getHealth() {
+      return backendRequest("/api/health");
+    },
+    analyzeImage(file, mode, saveHistory) {
+      const formData = new FormData();
+      formData.append("file", file);
+      const query = new URLSearchParams({
+        mode: mode || "standard",
+        save_history: String(saveHistory !== false),
+      });
+      return backendRequest(`/api/analyze?${query.toString()}`, {
+        method: "POST",
+        body: formData,
+      });
+    },
+    listAnalyses(params) {
+      const query = new URLSearchParams();
+      if (params?.q) query.set("q", params.q);
+      if (params?.date) query.set("date", params.date);
+      if (params?.status) query.set("status", params.status);
+      if (params?.people) query.set("people", params.people);
+      query.set("page", String(params?.page || 1));
+      query.set("page_size", String(params?.pageSize || API_CONFIG.pageSize));
+      return backendRequest(`/api/analyses?${query.toString()}`);
+    },
+    getAnalysisDetail(reportCode) {
+      return backendRequest(`/api/analyses/${encodeURIComponent(reportCode)}`);
+    },
+  };
+
+  function drawEmptyCanvas(canvas, text) {
+    if (!canvas) {
+      return;
+    }
+    canvas.width = 720;
+    canvas.height = 420;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#0A0E15";
+    ctx.fillRect(0, 0, 720, 420);
+    ctx.fillStyle = "#64748B";
+    ctx.font = "500 16px Inter, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(text || "Sol panelden görsel yükleyin ve Analizi Başlat'a tıklayın", 360, 210);
+  }
+
   globalScope.VV = Object.freeze({
     config: API_CONFIG,
     auth,
+    api,
     demoStore,
     createEl,
     getExtension,
@@ -858,6 +963,7 @@
     delay,
     showToast,
     renderForensicCanvas,
+    drawEmptyCanvas,
     exportJson,
     exportPdf,
   });

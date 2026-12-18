@@ -1,0 +1,9 @@
+# CPU-Only Deep Learning Stack for 4 GB RAM Linux VDS (Hetzner CX23, Ubuntu 24.04)
+# Installs lightweight PyTorch CPU wheels (~200 MB instead of ~2.5 GB CUDA wheels)
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.6.0+cpu
+torchvision==0.21.0+cpu
+ultralytics==8.3.133
+timm==1.0.15
+transformers==4.51.3
+huggingface-hub==0.31.2

@@ -24,12 +24,15 @@ class Settings(BaseSettings):
     app_version: str = Field(default="1.0.0")
     app_env: str = Field(default="development")
     cors_origins: str = Field(
-        default="https://emirthtl.me,https://emirthtl.github.io,http://localhost:8000,http://127.0.0.1:8000,http://localhost:5500,http://127.0.0.1:5500"
+        default="https://emirthtl.me,https://www.emirthtl.me,https://emirthtl.github.io,http://localhost:8000,http://127.0.0.1:8000,http://localhost:5500,http://127.0.0.1:5500"
     )
 
-    # Database (Supabase PostgreSQL in production; SQLite fallback for local tests)
+    # Database & Supabase Storage / Auth
     database_url: str = Field(default="sqlite:///data/visionverify.db")
     supabase_url: str = Field(default="https://tepfxzqxaeaqvcutxaga.supabase.co")
+    supabase_publishable_key: str = Field(default="sb_publishable_ZrwibjDifqoSXdyjQkLLZg_3GoMOCs3")
+    supabase_service_role_key: str = Field(default="")
+    supabase_storage_bucket: str = Field(default="analysis-images")
 
     # Auth / JWT
     jwt_secret_key: str = Field(default="change-me-in-production-visionverify-secret-key")
