@@ -26,6 +26,7 @@ from backend.services.ai_and_people_service import (
     _crop_padded_face_pil,
     _expected_age_from_fairface_logits,
     _extract_ai_probability_from_logits,
+    _filter_foreground_faces,
     _fuse_ensemble_decision,
     _fuse_hf_view_scores,
 )
@@ -329,14 +330,14 @@ def test_dual_ai_consensus_protects_real_phone_photos_and_catches_whatsapp_ai() 
     assert _fuse_hf_view_scores({"full": 25.5, "face_portrait": 72.0, "native_detail": 64.0}) >= 65.0
     assert _fuse_hf_view_scores({"full": 0.1, "upper_center": 4.0, "native_detail": 2.0}) < 5.0
 
-    # 3. REAL phone HDR group photo (deneme2.jpeg): RAIW=False (29.5%) + SRM=4% + Texture=4% -> VERIFIED
+    # 3. REAL phone HDR group photo (deneme2.jpeg): RAIW=False (35.4%), Swin=98.6%, SRM=54.3%, Tex=4% -> VERIFIED
     g_ens, g_ai, _, g_damped, _ = _fuse_ensemble_decision(
-        primary_pct=29.5,
-        secondary_pct=91.3,
+        primary_pct=35.4,
+        secondary_pct=98.6,
         spatial_pct=35.0,
-        srm_noise_pct=4.0,
+        srm_noise_pct=54.3,
         texture_inconsistency_pct=4.0,
-        chromatic_noise_pct=87.6,
+        chromatic_noise_pct=88.8,
         primary_is_raiw=True,
         raiw_detected=False,
         secondary_is_hf=True,
@@ -347,6 +348,24 @@ def test_dual_ai_consensus_protects_real_phone_photos_and_catches_whatsapp_ai() 
     assert g_damped is True
     assert g_ai is False
     assert g_ens <= 32.0
+
+    # 3b. AI full-body photo on rough stone wall (deneme10.jpeg): RAIW=47.9% + Swin=99.8% -> AI!
+    d10_ens, d10_ai, _, _, _ = _fuse_ensemble_decision(
+        primary_pct=47.9,
+        secondary_pct=99.8,
+        spatial_pct=35.0,
+        srm_noise_pct=5.0,
+        texture_inconsistency_pct=4.0,
+        chromatic_noise_pct=80.0,
+        primary_is_raiw=True,
+        raiw_detected=False,
+        secondary_is_hf=True,
+        has_ai_tags=False,
+        has_exif=False,
+        threshold=45.0,
+    )
+    assert d10_ai is True
+    assert d10_ens >= 68.0
 
     # 4. REAL couple selfie (deneme3.jpeg): RAIW=False (10.6%), Swin=12.5% -> VERIFIED
     c_ens, c_ai, _, _, _ = _fuse_ensemble_decision(
@@ -450,6 +469,23 @@ def test_fairface_vit_age_expectation_and_face_padding() -> None:
     assert 41.0 <= adult_age <= 46.0
 
     img = np.zeros((400, 400, 3), dtype=np.uint8)
-    crop = _crop_padded_face_pil(img, 150, 150, 250, 250, pad_ratio=0.30)
-    assert crop.size[0] == 160
-    assert crop.size[1] == 168
+    crop = _crop_padded_face_pil(img, 150, 150, 250, 250, pad_ratio=0.35)
+    assert crop.size == (170, 170)
+
+
+def test_foreground_face_filter_drops_duplicates_and_background_bystanders() -> None:
+    """White-Box: drop overlapping duplicate boxes and tiny distant background passersby."""
+    raw_faces = [
+        # Two main foreground faces (height ~180 px)
+        (100, 120, 260, 300, 0.92),
+        (420, 130, 580, 308, 0.89),
+        # Duplicate overlapping face box on person #2 (IoU > 0.8)
+        (425, 132, 582, 305, 0.74),
+        # Two tiny distant background bystanders (height ~35 px = 19% of foreground)
+        (700, 150, 730, 185, 0.80),
+        (820, 160, 848, 192, 0.78),
+    ]
+    kept = _filter_foreground_faces(raw_faces, img_w=1000, img_h=1000)
+    assert len(kept) == 2
+    assert kept[0][0] == 100
+    assert kept[1][0] == 420
