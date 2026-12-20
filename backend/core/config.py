@@ -52,10 +52,10 @@ class Settings(BaseSettings):
     ai_forgery_threshold_pct: float = Field(default=45.0, ge=10.0, le=95.0)
     person_confidence_threshold: float = Field(default=0.35, ge=0.1, le=0.95)
 
-    # Model Files & Pretrained Hugging Face Identifiers (CPU-friendly on 4 GB RAM VDS)
+    # Model Files & Pretrained Identifiers (CPU-friendly on 4 GB RAM VDS)
     weights_dir: str = Field(default="weights")
     yolo_model_name: str = Field(default="yolov8n.pt")
-    ai_detector_model_id: str = Field(default="Ateeqq/ai-vs-human-image-detector")
+    ai_detector_model_id: str = Field(default="wiltodelta/ai-image-detector")
     ai_secondary_model_id: str = Field(default="Organika/sdxl-detector")
     xception_model_id: str = Field(default="xception")
     age_model_id: str = Field(default="nateraw/vit-age-classifier")

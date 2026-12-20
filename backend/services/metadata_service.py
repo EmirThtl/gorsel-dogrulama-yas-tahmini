@@ -133,9 +133,10 @@ class MetadataScannerService:
         if c2pa_idx == -1:
             c2pa_idx = raw_bytes.find(b"jumb")
         if c2pa_idx != -1:
-            snippet_bytes = raw_bytes[max(0, c2pa_idx - 256) : c2pa_idx + 8192]
+            # Scan full C2PA/JUMBF region (up to 160 KB) because X.509 certs often precede JSON assertions
+            snippet_bytes = raw_bytes[max(0, c2pa_idx - 256) : c2pa_idx + 163840]
             printable = re.sub(rb"[^\x20-\x7e]+", b" ", snippet_bytes).decode("ascii", errors="ignore").strip()
-            c2pa_text = printable[:1200] if printable else "Content Credentials (C2PA) bloğu tespit edildi"
+            c2pa_text = printable if printable else "Content Credentials (C2PA) bloğu tespit edildi"
             findings.append(("C2PA", "c2pa_manifest", c2pa_text))
 
         return findings

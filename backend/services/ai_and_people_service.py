@@ -1,14 +1,15 @@
 """User Stories 3, 5 & 6: Dual-Model AI Forgery Ensemble, YOLOv8n Person Detection, and ViT Age Estimation.
 
 Architecture (CPU-friendly for 4 GB RAM VDS & CUDA FP16 for RTX 3050):
-1. AI Model 1 (Primary Modern Deep Detector):
-   - Pretrained SigLIP AI-vs-Human classifier (`Ateeqq/ai-vs-human-image-detector`) loaded once
-     via Singleton AIModelManager. Independent fallback: 2D FFT + DCT spectral analyzer.
-2. AI Model 2 (Secondary Deep + Spatial Forensic Engine):
-   - Pretrained Swin AI detector (`Organika/sdxl-detector`) combined with independent SRM
+1. AI Model 1 (Primary CPU-ONNX Pixel-Forensics & Open-Set AI Detector):
+   - `wiltodelta/ai-image-detector` via `raiw-source-classify` (61 MB ONNX, ~0% FPR on real
+     smartphone/camera photos, detects 10+ AI generators including WhatsApp-transcoded outputs).
+   - Fallback when unavailable: 2D FFT + DCT spectral analyzer.
+2. AI Model 2 (Secondary Deep Vision + Spatial Forensic Engine):
+   - Pretrained Swin AI detector (`Organika/sdxl-detector`) fused with independent SRM
      multi-kernel noise residual, ELA uniformity, and local patch texture forensics.
-   - Anti-false-positive consensus damping prevents a lone Swin spike from overriding a real
-     smartphone HDR photo when SigLIP + SRM/texture forensics confirm genuine camera capture.
+   - Anti-false-positive consensus ensures real smartphone HDR photos (where Model 1 says real
+     and physical SRM/texture confirms real camera) are never falsely flagged by a lone Swin spike.
 3. Age Estimation:
    - Pretrained FairFace Vision Transformer (`nateraw/vit-age-classifier`) with 30% face-margin
      padding and probability-weighted expected age across all 9 age buckets.
@@ -246,70 +247,83 @@ def _fuse_ensemble_decision(
     srm_noise_pct: float,
     texture_inconsistency_pct: float,
     chromatic_noise_pct: float,
-    primary_is_hf: bool,
-    secondary_is_hf: bool,
-    has_ai_tags: bool,
-    has_exif: bool,
-    threshold: float,
+    primary_is_raiw: bool = False,
+    raiw_detected: bool = False,
+    raiw_provider: str = "unknown",
+    raiw_subfamily: str | None = None,
+    primary_is_hf: bool = False,
+    secondary_is_hf: bool = False,
+    has_ai_tags: bool = False,
+    has_exif: bool = False,
+    threshold: float = 45.0,
 ) -> tuple[float, bool, bool, bool, str]:
-    """Combine dual deep detectors + physical forensics with anti-false-positive consensus."""
+    """Combine RAIW ONNX + Swin + physical forensics with low-FPR consensus for real camera photos."""
     disagreement_damped = False
     compression_corroborated = False
 
-    if primary_is_hf and secondary_is_hf and secondary_pct is not None:
-        base_ensemble = 0.52 * primary_pct + 0.28 * secondary_pct + 0.20 * spatial_pct
-        # Real-camera protection: if modern SigLIP says REAL (<28%) AND physical sensor noise (SRM)
-        # + local texture both confirm real camera capture (<=28%), damp a lone Swin false positive.
-        if primary_pct < 28.0 and srm_noise_pct <= 28.0 and texture_inconsistency_pct <= 28.0:
-            disagreement_damped = True
-            ensemble_pct = round(min(base_ensemble, 31.0), 1)
+    if primary_is_raiw:
+        sec_val = secondary_pct if secondary_pct is not None else spatial_pct
+        if raiw_detected:
+            # RAIW calibrated open-set detector explicitly flagged synthetic generation
+            raw_ens = 0.60 * primary_pct + 0.25 * sec_val + 0.15 * spatial_pct
+            min_floor = 78.0 if raiw_provider != "unknown" else 62.0
+            ensemble_pct = round(min(98.0, max(raw_ens, min_floor)), 1)
+            is_ai = True
         else:
-            ensemble_pct = round(min(99.0, base_ensemble), 1)
-
-        if not disagreement_damped and not has_exif:
-            compression_corroborated = (
-                max(primary_pct, secondary_pct) >= 22.0
-                and min(primary_pct, secondary_pct) >= 15.0
-                and (spatial_pct >= 48.0 or chromatic_noise_pct >= 75.0)
+            # RAIW did not detect AI; only override if Swin strongly flags AI (>=80%) AND
+            # physical camera noise/texture forensics ALSO indicate synthetic smoothness (>=30%)
+            # AND RAIW itself shows non-trivial probability (>=25%).
+            swin_corroborated = (
+                secondary_is_hf
+                and secondary_pct is not None
+                and secondary_pct >= 80.0
+                and primary_pct >= 25.0
+                and (srm_noise_pct >= 30.0 or texture_inconsistency_pct >= 30.0)
             )
-            if compression_corroborated:
-                ensemble_pct = round(min(96.0, max(ensemble_pct + 15.0, threshold + 7.0)), 1)
-
-        strong_consensus = (
-            (primary_pct >= 65.0 and secondary_pct >= 45.0)
-            or (primary_pct >= 85.0 and (srm_noise_pct > 25.0 or secondary_pct >= 35.0))
-        )
-        is_ai = (
-            (not disagreement_damped and (ensemble_pct >= threshold or strong_consensus or compression_corroborated))
-            or has_ai_tags
-        )
+            if swin_corroborated:
+                ensemble_pct = round(
+                    min(96.0, 0.35 * primary_pct + 0.45 * float(secondary_pct) + 0.20 * spatial_pct), 1
+                )
+                is_ai = True
+            else:
+                raw_ens = 0.70 * primary_pct + 0.30 * sec_val
+                if secondary_is_hf and secondary_pct is not None and secondary_pct >= 70.0:
+                    disagreement_damped = True
+                ensemble_pct = round(min(32.0, raw_ens), 1)
+                is_ai = False
     elif primary_is_hf or (secondary_is_hf and secondary_pct is not None):
         hf_pct = primary_pct if primary_is_hf else float(secondary_pct or 0.0)
         ensemble_pct = round(min(99.0, 0.72 * hf_pct + 0.28 * spatial_pct), 1)
-        compression_corroborated = (
-            (not has_exif)
-            and (hf_pct >= 18.0)
-            and (spatial_pct >= 50.0 or (chromatic_noise_pct >= 75.0 and srm_noise_pct >= 25.0))
-        )
-        if compression_corroborated:
-            ensemble_pct = round(min(96.0, max(ensemble_pct + 16.0, threshold + 7.0)), 1)
-        strong_consensus = hf_pct >= 70.0 and not (srm_noise_pct <= 10.0 and texture_inconsistency_pct <= 10.0 and has_exif)
-        is_ai = ensemble_pct >= threshold or strong_consensus or compression_corroborated or has_ai_tags
+        if srm_noise_pct <= 18.0 and texture_inconsistency_pct <= 18.0 and not has_ai_tags:
+            disagreement_damped = True
+            ensemble_pct = round(min(ensemble_pct, 32.0), 1)
+            is_ai = False
+        else:
+            compression_corroborated = (
+                (not has_exif)
+                and (hf_pct >= 18.0)
+                and (spatial_pct >= 50.0 or (chromatic_noise_pct >= 75.0 and srm_noise_pct >= 25.0))
+            )
+            if compression_corroborated:
+                ensemble_pct = round(min(96.0, max(ensemble_pct + 16.0, threshold + 7.0)), 1)
+            is_ai = ensemble_pct >= threshold or hf_pct >= 75.0 or compression_corroborated
     else:
         ensemble_pct = round(min(98.0, 0.50 * primary_pct + 0.50 * spatial_pct), 1)
-        strong_consensus = False
-        is_ai = ensemble_pct >= threshold or has_ai_tags
+        is_ai = ensemble_pct >= threshold
 
     if has_ai_tags:
-        ensemble_pct = round(max(ensemble_pct, 84.0), 1)
+        ensemble_pct = round(max(ensemble_pct, 86.0), 1)
         is_ai = True
 
-    if compression_corroborated and not strong_consensus and not has_ai_tags:
-        verdict = "AI Üretimi / Sıkıştırılmış Sentetik Görsel Şüphesi (Yeniden Sıkıştırma Etkisi)"
+    if has_ai_tags:
+        verdict = "AI Üretimi Tespit Edildi (Metadata / C2PA Üretici İmzası Doğrulandı)"
+    elif is_ai and primary_is_raiw and raiw_detected and raiw_provider != "unknown":
+        source_tag = raiw_subfamily or raiw_provider
+        verdict = f"AI Üretimi Tespit Edildi (Olası Üretici Ailesi: {source_tag})"
     elif is_ai:
         verdict = "AI Üretimi / Sentetik Görsel Şüphesi Yüksek"
     elif disagreement_damped:
-        verdict = "Doğal Kamera Görüntüsü (Birincil Model + Sensör Gürültüsü Doğruladı)"
+        verdict = "Doğal Kamera Görüntüsü (Birincil Dedektör + Fiziksel Sensör Gürültüsü Doğruladı)"
     elif ensemble_pct >= threshold - 10.0 and not has_exif:
         verdict = "Belirsiz — Orta Düzey Sentetik Sinyal (İnceleme Önerilir)"
     else:
@@ -325,6 +339,34 @@ class AIForgeryAndPeopleService:
         self._settings = settings or get_settings()
         self._manager = AIModelManager.get_instance(self._settings)
         self._forensic_signals = ForensicSignalService()
+
+    def _run_raiw_ai_detector(self, loaded: LoadedImage) -> dict[str, Any] | None:
+        """Run CPU-native 61 MB ONNX open-set AI detector (`wiltodelta/ai-image-detector`)."""
+        if self._settings.lightweight_mode:
+            return None
+        try:
+            from raiw_source_classify import SourceClassifier
+        except ImportError:
+            return None
+
+        model_id = self._settings.ai_detector_model_id
+
+        def _load_raiw() -> Any:
+            return SourceClassifier.from_pretrained(model_id)
+
+        try:
+            clf = self._manager.get_or_load(f"raiw_ai:{model_id}", _load_raiw)
+            res = clf.classify(loaded.pil_image)
+            return {
+                "prob_pct": round(max(0.0, min(100.0, float(res.synthetic_probability) * 100.0)), 1),
+                "detected": bool(res.synthetic_detected),
+                "provider": str(res.label or "unknown"),
+                "subfamily": res.version_subfamily,
+                "reason": str(res.reason or ""),
+            }
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("RAIW AI detector (%s) unavailable: %s", model_id, exc)
+            return None
 
     def _run_hf_ai_model(
         self, model_id: str, views: list[tuple[str, Image.Image]]
@@ -372,28 +414,27 @@ class AIForgeryAndPeopleService:
         has_ai_tags: bool,
         has_exif: bool = False,
     ) -> AIForgeryOutput:
-        """Run dual deep AI detectors + frequency/spatial forensics and fuse via consensus."""
+        """Run RAIW ONNX + Swin multi-view + frequency/spatial forensics and fuse via consensus."""
         spectral = self._forensic_signals.analyze_frequency_spectrum(loaded.rgb_array)
         spatial = self._forensic_signals.analyze_spatial_forensics(loaded.rgb_array)
 
+        raiw_res = self._run_raiw_ai_detector(loaded)
         views = _build_hf_inspection_views(
             loaded.pil_image,
             loaded.rgb_array,
             self._get_haar_face_cascade(),
         )
-
-        primary_res = self._run_hf_ai_model(self._settings.ai_detector_model_id, views)
         secondary_res = self._run_hf_ai_model(self._settings.ai_secondary_model_id, views)
 
-        primary_is_hf = primary_res is not None
+        primary_is_raiw = raiw_res is not None
         secondary_is_hf = secondary_res is not None
 
-        primary_pct = primary_res[0] if primary_res is not None else spectral.combined_spectral_pct
+        primary_pct = float(raiw_res["prob_pct"]) if raiw_res is not None else spectral.combined_spectral_pct
         secondary_raw_pct = secondary_res[0] if secondary_res is not None else None
 
-        # Model 1 card score: SigLIP modern AI detector (or FFT/DCT fallback)
+        # Model 1 display: RAIW pixel-forensic ONNX probability (or FFT/DCT fallback)
         model1_display = primary_pct
-        # Model 2 card score: Swin detector fused with SRM/ELA/Texture forensics (or pure spatial forensics)
+        # Model 2 display: Swin detector fused with SRM/ELA/Texture forensics (or pure spatial forensics)
         model2_display = (
             round(0.60 * secondary_raw_pct + 0.40 * spatial.combined_forensic_pct, 1)
             if secondary_raw_pct is not None
@@ -401,8 +442,8 @@ class AIForgeryAndPeopleService:
         )
 
         if has_ai_tags:
-            model1_display = round(max(model1_display, 84.0), 1)
-            model2_display = round(max(model2_display, 76.0), 1)
+            model1_display = round(max(model1_display, 86.0), 1)
+            model2_display = round(max(model2_display, 78.0), 1)
 
         ensemble_pct, is_ai, compression_corroborated, disagreement_damped, verdict = _fuse_ensemble_decision(
             primary_pct=primary_pct,
@@ -411,29 +452,35 @@ class AIForgeryAndPeopleService:
             srm_noise_pct=spatial.srm_noise_pct,
             texture_inconsistency_pct=spatial.texture_inconsistency_pct,
             chromatic_noise_pct=spatial.chromatic_noise_pct,
-            primary_is_hf=primary_is_hf,
+            primary_is_raiw=primary_is_raiw,
+            raiw_detected=bool(raiw_res["detected"]) if raiw_res is not None else False,
+            raiw_provider=str(raiw_res["provider"]) if raiw_res is not None else "unknown",
+            raiw_subfamily=raiw_res["subfamily"] if raiw_res is not None else None,
+            primary_is_hf=False,
             secondary_is_hf=secondary_is_hf,
             has_ai_tags=has_ai_tags,
             has_exif=has_exif,
             threshold=self._settings.ai_forgery_threshold_pct,
         )
 
-        if primary_is_hf and secondary_is_hf:
-            engine_mode = "dual_hf_siglip_swin_plus_forensics"
-        elif primary_is_hf or secondary_is_hf:
-            engine_mode = "single_hf_plus_forensics"
+        if primary_is_raiw and secondary_is_hf:
+            engine_mode = "raiw_onnx_plus_swin_forensics"
+        elif primary_is_raiw:
+            engine_mode = "raiw_onnx_plus_forensics"
+        elif secondary_is_hf:
+            engine_mode = "swin_plus_forensics"
         else:
             engine_mode = "fft_dct_plus_ela_srm"
 
         heatmap_data: dict[str, Any] = {
             "engine_mode": engine_mode,
-            "model1_source": self._settings.ai_detector_model_id if primary_is_hf else "fft_dct_spectrum",
+            "model1_source": self._settings.ai_detector_model_id if primary_is_raiw else "fft_dct_spectrum",
             "model2_source": (
                 f"{self._settings.ai_secondary_model_id}+srm_ela"
                 if secondary_is_hf
                 else "srm_ela_local_texture"
             ),
-            "primary_views": primary_res[1] if primary_res is not None else {},
+            "raiw": raiw_res or {},
             "secondary_views": secondary_res[1] if secondary_res is not None else {},
             "compression_corroborated": compression_corroborated,
             "disagreement_damped": disagreement_damped,

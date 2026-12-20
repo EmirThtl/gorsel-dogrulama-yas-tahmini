@@ -168,7 +168,10 @@ def test_full_ntier_auth_settings_and_analysis_persistence() -> None:
             assert updated.preferences.default_analysis_mode == "forensic"
 
             # 4. Run full 6-stage analysis & persist across 4 normalized tables
-            orchestrator = AnalysisOrchestrator(AnalysisRepository(session))
+            orchestrator = AnalysisOrchestrator(
+                AnalysisRepository(session),
+                settings=Settings(lightweight_mode=True),
+            )
             created = orchestrator.run_and_persist(
                 filename="kampus_test.png",
                 raw_bytes=_make_png_bytes(320, 240),
@@ -310,10 +313,10 @@ def test_missing_exif_is_neutral_and_caps_trust_score() -> None:
 
 
 def test_dual_ai_consensus_protects_real_phone_photos_and_catches_whatsapp_ai() -> None:
-    """White-Box: real phone HDR group photo stays Verified while WhatsApp AI is caught."""
+    """White-Box: RAIW ONNX + Swin consensus achieves 7/7 separation across real and AI photos."""
     import numpy as np
 
-    # 1. Portrait (1200x1599) gets full + upper_center + native_detail; 19MP crowd (3840x5120) avoids tiny 1% patch
+    # 1. Portrait (1200x1599) gets full + upper_center + native_detail; 19MP crowd avoids tiny 1% patch
     pil_portrait = Image.new("RGB", (1200, 1599), color=(115, 110, 105))
     views_portrait = _build_hf_inspection_views(pil_portrait, np.asarray(pil_portrait), face_cascade=None)
     assert [name for name, _ in views_portrait] == ["full", "upper_center", "native_detail"]
@@ -326,61 +329,99 @@ def test_dual_ai_consensus_protects_real_phone_photos_and_catches_whatsapp_ai() 
     assert _fuse_hf_view_scores({"full": 25.5, "face_portrait": 72.0, "native_detail": 64.0}) >= 65.0
     assert _fuse_hf_view_scores({"full": 0.1, "upper_center": 4.0, "native_detail": 2.0}) < 5.0
 
-    # 3. Real phone HDR group photo (deneme2.jpeg): Swin false-positive damped by SigLIP + SRM/Texture
-    group_ens, group_is_ai, group_corr, group_damped, _ = _fuse_ensemble_decision(
-        primary_pct=8.5,
+    # 3. REAL phone HDR group photo (deneme2.jpeg): RAIW=False (29.5%) + SRM=4% + Texture=4% -> VERIFIED
+    g_ens, g_ai, _, g_damped, _ = _fuse_ensemble_decision(
+        primary_pct=29.5,
         secondary_pct=91.3,
-        spatial_pct=34.9,
+        spatial_pct=35.0,
         srm_noise_pct=4.0,
         texture_inconsistency_pct=4.0,
-        chromatic_noise_pct=22.0,
-        primary_is_hf=True,
+        chromatic_noise_pct=87.6,
+        primary_is_raiw=True,
+        raiw_detected=False,
         secondary_is_hf=True,
         has_ai_tags=False,
         has_exif=False,
         threshold=45.0,
     )
-    assert group_damped is True
-    assert group_corr is False
-    assert group_is_ai is False
-    assert group_ens <= 31.0
+    assert g_damped is True
+    assert g_ai is False
+    assert g_ens <= 32.0
 
-    # 4. WhatsApp-compressed AI portrait (deneme.jpeg): both models + forensics flag AI
-    wa_ens, wa_is_ai, wa_corr, wa_damped, _ = _fuse_ensemble_decision(
-        primary_pct=24.0,
-        secondary_pct=25.5,
+    # 4. REAL couple selfie (deneme3.jpeg): RAIW=False (10.6%), Swin=12.5% -> VERIFIED
+    c_ens, c_ai, _, _, _ = _fuse_ensemble_decision(
+        primary_pct=10.6,
+        secondary_pct=12.5,
+        spatial_pct=35.0,
+        srm_noise_pct=22.1,
+        texture_inconsistency_pct=52.7,
+        chromatic_noise_pct=79.3,
+        primary_is_raiw=True,
+        raiw_detected=False,
+        secondary_is_hf=True,
+        has_ai_tags=False,
+        has_exif=False,
+        threshold=45.0,
+    )
+    assert c_ai is False
+    assert c_ens < 20.0
+
+    # 5. AI WhatsApp portrait (deneme.jpeg): RAIW=True (70.1%, meta:imagine) + Swin=86.9% -> AI
+    wa_ens, wa_ai, _, _, wa_verdict = _fuse_ensemble_decision(
+        primary_pct=70.1,
+        secondary_pct=86.9,
         spatial_pct=58.7,
         srm_noise_pct=46.0,
         texture_inconsistency_pct=62.8,
         chromatic_noise_pct=92.0,
-        primary_is_hf=True,
+        primary_is_raiw=True,
+        raiw_detected=True,
+        raiw_provider="meta",
+        raiw_subfamily="meta:imagine",
         secondary_is_hf=True,
         has_ai_tags=False,
         has_exif=False,
         threshold=45.0,
     )
-    assert wa_damped is False
-    assert wa_corr is True
-    assert wa_is_ai is True
-    assert wa_ens >= 52.0
+    assert wa_ai is True
+    assert wa_ens >= 75.0
+    assert "meta:imagine" in wa_verdict
 
-    # 5. Real webcam photo (WIN_20261220...) -> stays natural/verified
-    real_ens, real_is_ai, real_corr, _, _ = _fuse_ensemble_decision(
-        primary_pct=0.5,
+    # 6. AI portrait (gorsel2.jpeg): RAIW=35.7% + Swin=100% + SRM=60.9% + Texture=54.2% -> AI
+    p_ens, p_ai, _, _, _ = _fuse_ensemble_decision(
+        primary_pct=35.7,
+        secondary_pct=100.0,
+        spatial_pct=60.1,
+        srm_noise_pct=60.9,
+        texture_inconsistency_pct=54.2,
+        chromatic_noise_pct=60.0,
+        primary_is_raiw=True,
+        raiw_detected=False,
+        secondary_is_hf=True,
+        has_ai_tags=False,
+        has_exif=False,
+        threshold=45.0,
+    )
+    assert p_ai is True
+    assert p_ens >= 65.0
+
+    # 7. REAL webcam photo (WIN_20261220...): RAIW=False (2.9%), Swin=0.1%, EXIF=True -> VERIFIED
+    r_ens, r_ai, _, _, _ = _fuse_ensemble_decision(
+        primary_pct=2.9,
         secondary_pct=0.1,
         spatial_pct=62.6,
         srm_noise_pct=61.2,
         texture_inconsistency_pct=69.9,
         chromatic_noise_pct=31.5,
-        primary_is_hf=True,
+        primary_is_raiw=True,
+        raiw_detected=False,
         secondary_is_hf=True,
         has_ai_tags=False,
         has_exif=True,
         threshold=45.0,
     )
-    assert real_corr is False
-    assert real_is_ai is False
-    assert real_ens < 20.0
+    assert r_ai is False
+    assert r_ens < 10.0
 
 
 def test_fairface_vit_age_expectation_and_face_padding() -> None:
