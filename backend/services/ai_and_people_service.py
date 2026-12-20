@@ -135,10 +135,9 @@ def _extract_ai_probability_from_logits(probs: list[float], id2label: dict[int, 
 
 
 def _expected_age_from_fairface_logits(probs: list[float], id2label: dict[int, str]) -> float:
-    """Compute continuous expected age from nateraw/vit-age-classifier FairFace bucket probabilities."""
+    """Compute continuous expected age from FairFace ViT, filtering tiny high-age tail noise."""
     exact_map = dict(_FAIRFACE_BUCKET_MIDPOINTS)
-    weighted_sum = 0.0
-    total_prob = 0.0
+    bucket_probs: list[tuple[float, float]] = []
 
     for idx, prob in enumerate(probs):
         label = str(id2label.get(idx, id2label.get(str(idx), ""))).strip().lower()
@@ -151,8 +150,13 @@ def _expected_age_from_fairface_logits(probs: list[float], id2label: dict[int, s
                 midpoint = float(nums[0]) + 5.0
             else:
                 midpoint = 28.0
-        weighted_sum += prob * midpoint
-        total_prob += prob
+        bucket_probs.append((float(prob), midpoint))
+
+    # Retain top-3 buckets with prob >= 0.05 so 1% tail probabilities on 60-70+ do not inflate young adults
+    bucket_probs.sort(key=lambda item: item[0], reverse=True)
+    significant = [item for item in bucket_probs[:3] if item[0] >= 0.05] or bucket_probs[:1]
+    total_prob = sum(p for p, _ in significant)
+    weighted_sum = sum(p * mid for p, mid in significant)
 
     expected = weighted_sum / total_prob if total_prob > 0 else 28.0
     return round(max(1.0, min(85.0, expected)), 1)
@@ -196,8 +200,10 @@ def _align_and_crop_face_rgb(
     output_size: int,
     scale_factor: float,
     y_shift_ratio: float = 0.0,
+    align_eyes: bool = True,
+    constant_border: bool = False,
 ) -> np.ndarray:
-    """Eye-level 2D affine face alignment using YuNet 5-point landmarks with LANCZOS4 resampling."""
+    """Square affine face crop (with optional YuNet 5-point eye alignment) for age models."""
     bx1, by1, bx2, by2 = box
     fw = max(1.0, float(bx2 - bx1))
     fh = max(1.0, float(by2 - by1))
@@ -205,7 +211,7 @@ def _align_and_crop_face_rgb(
     cy = (by1 + by2) / 2.0 - fh * y_shift_ratio
 
     angle_deg = 0.0
-    if landmarks_5pt is not None and len(landmarks_5pt) >= 2:
+    if align_eyes and landmarks_5pt is not None and len(landmarks_5pt) >= 2:
         dx = landmarks_5pt[1][0] - landmarks_5pt[0][0]
         dy = landmarks_5pt[1][1] - landmarks_5pt[0][1]
         if abs(dx) > 1e-3:
@@ -217,17 +223,19 @@ def _align_and_crop_face_rgb(
     matrix = cv2.getRotationMatrix2D((cx, cy), angle_deg, scale)
     matrix[0, 2] += (output_size / 2.0) - cx
     matrix[1, 2] += (output_size / 2.0) - cy
+    border_mode = cv2.BORDER_CONSTANT if constant_border else cv2.BORDER_REPLICATE
     return cv2.warpAffine(
         rgb_array,
         matrix,
         (output_size, output_size),
         flags=cv2.INTER_LANCZOS4,
-        borderMode=cv2.BORDER_REPLICATE,
+        borderMode=border_mode,
+        borderValue=(0, 0, 0),
     )
 
 
 def _fuse_hybrid_age(insightface_age: float | None, fairface_age: float | None) -> float | None:
-    """Fuse continuous InsightFace ONNX age with FairFace ViT age across all age brackets."""
+    """Fuse FairFace ViT (primary for youth/adults) with InsightFace ONNX (strong for 45+ seniors)."""
     if insightface_age is None and fairface_age is None:
         return None
     if insightface_age is None:
@@ -235,15 +243,18 @@ def _fuse_hybrid_age(insightface_age: float | None, fairface_age: float | None) 
     if fairface_age is None:
         return round(max(1.0, min(85.0, float(insightface_age))), 1)
 
-    if insightface_age >= 42.0:
-        # FairFace 10-year bucket expectation pulls 45-80yo down toward ~30; trust InsightFace regression more
-        fused = 0.72 * insightface_age + 0.28 * fairface_age
-    elif fairface_age <= 16.0:
-        # InsightFace tends to overestimate children/early teens; trust FairFace more
-        fused = 0.28 * insightface_age + 0.72 * fairface_age
+    if fairface_age <= 16.0:
+        # InsightFace overestimates children/early teens; trust FairFace ViT
+        fused = float(fairface_age)
+    elif insightface_age >= 45.0 and fairface_age >= 27.0:
+        # FairFace 10-year bucket expectation drags 45-80yo down; blend InsightFace regression strongly
+        fused = 0.68 * insightface_age + 0.32 * fairface_age
+    elif fairface_age <= 32.0:
+        # Prevent InsightFace's +8..+12 yr bias on bearded young adults (20s)
+        capped_insight = min(insightface_age, fairface_age + 4.0)
+        fused = 0.15 * capped_insight + 0.85 * fairface_age
     else:
-        # Balanced young-adult / adult fusion preserving FairFace calibration + InsightFace continuity
-        fused = 0.42 * insightface_age + 0.58 * fairface_age
+        fused = 0.30 * insightface_age + 0.70 * fairface_age
     return round(max(1.0, min(85.0, fused)), 1)
 
 
@@ -270,7 +281,7 @@ def _filter_foreground_faces(
     min_rel_height: float = 0.36,
     min_norm_height: float = 0.018,
 ) -> list[tuple[Any, ...]]:
-    """Keep foreground subjects (adapting to group vs portrait scenes) and drop duplicates/bystanders."""
+    """Keep foreground subjects (selfie-perspective safe) and drop duplicates & distant bystanders."""
     if not faces:
         return []
 
@@ -283,18 +294,19 @@ def _filter_foreground_faces(
             continue
         deduped.append(cand)
 
-    # 2. Scene-aware threshold: true group photos have >=4 faces within 42% of max height
-    #    (relax relative cutoff to 0.26 so children & back-row members stay); portraits keep 0.36
-    #    so distant passersby behind 1-3 close-up subjects are dropped.
+    # 2. Selfie-safe scene classification: use the 2nd-largest face (heights[1]) when 3+ faces exist
+    #    so a single close-up selfie taker does NOT erase the entire group standing 2m behind them!
     heights = sorted((int(f[3]) - int(f[1]) for f in deduped), reverse=True)
-    max_h = heights[0]
-    near_max_count = sum(1 for fh in heights if fh >= 0.42 * max_h)
-    is_group_scene = near_max_count >= 4
+    ref_base = heights[1] if len(heights) >= 3 else heights[0]
+    near_ref_count = sum(1 for fh in heights if fh >= 0.48 * ref_base)
+    is_group_scene = near_ref_count >= 4
 
-    ref_h = heights[1] if (is_group_scene and len(heights) >= 3) else max_h
-    effective_rel = min(min_rel_height, 0.26) if is_group_scene else min_rel_height
-    min_px_h = max(14.0, ref_h * effective_rel, img_h * min_norm_height)
-    min_px_w = max(12.0, img_w * 0.014)
+    if is_group_scene:
+        median_h = float(np.median(heights))
+        min_px_h = max(18.0, median_h * 0.35, img_h * min_norm_height)
+    else:
+        min_px_h = max(18.0, ref_base * min_rel_height, img_h * min_norm_height)
+    min_px_w = max(16.0, img_w * 0.014)
 
     kept = [
         f
@@ -704,6 +716,69 @@ class AIForgeryAndPeopleService:
             logger.warning("YuNet inference failed, falling back to Haar: %s", exc)
             return None
 
+    def _detect_yunet_in_roi(
+        self,
+        rgb_array: np.ndarray,
+        person_box: tuple[int, int, int, int],
+    ) -> tuple[int, int, int, int, float, list[tuple[float, float]]] | None:
+        """Stage-2 local YuNet pass on the upper 48% head region of an unmatched YOLO person box."""
+        model_path = self._get_yunet_model_path()
+        if not model_path:
+            return None
+
+        h, w = rgb_array.shape[:2]
+        px1, py1, px2, py2 = person_box
+        pw, ph = max(1, px2 - px1), max(1, py2 - py1)
+        pad_x = int(round(pw * 0.10))
+        rx1 = max(0, px1 - pad_x)
+        rx2 = min(w, px2 + pad_x)
+        ry1 = max(0, py1)
+        ry2 = min(h, py1 + max(48, int(round(ph * 0.48))))
+        if rx2 - rx1 < 20 or ry2 - ry1 < 20:
+            return None
+
+        roi_bgr = cv2.cvtColor(rgb_array[ry1:ry2, rx1:rx2], cv2.COLOR_RGB2BGR)
+        rh, rw = roi_bgr.shape[:2]
+        # Upscale 2x on small head ROIs so YuNet catches distant/tightly-packed group faces
+        scale = 2.0 if max(rw, rh) < 180 else min(1.0, 480.0 / max(rw, rh))
+        dw = max(48, int(round(rw * scale)))
+        dh = max(48, int(round(rh * scale)))
+        interp = cv2.INTER_CUBIC if scale > 1.0 else cv2.INTER_AREA
+        work = cv2.resize(roi_bgr, (dw, dh), interpolation=interp) if scale != 1.0 else roi_bgr
+
+        try:
+            detector = cv2.FaceDetectorYN.create(
+                model_path,
+                "",
+                (dw, dh),
+                score_threshold=0.52,
+                nms_threshold=0.30,
+                top_k=5,
+            )
+            _, raw_faces = detector.detect(work)
+            if raw_faces is None or len(raw_faces) == 0:
+                return None
+
+            best = max(raw_faces, key=lambda r: float(r[-1]))
+            inv = 1.0 / scale
+            fx1 = max(0, rx1 + int(round(float(best[0]) * inv)))
+            fy1 = max(0, ry1 + int(round(float(best[1]) * inv)))
+            fx2 = min(w, rx1 + int(round((float(best[0]) + float(best[2])) * inv)))
+            fy2 = min(h, ry1 + int(round((float(best[1]) + float(best[3])) * inv)))
+            if fx2 - fx1 < 16 or fy2 - fy1 < 16:
+                return None
+            lm5 = [
+                (rx1 + float(best[4]) * inv, ry1 + float(best[5]) * inv),
+                (rx1 + float(best[6]) * inv, ry1 + float(best[7]) * inv),
+                (rx1 + float(best[8]) * inv, ry1 + float(best[9]) * inv),
+                (rx1 + float(best[10]) * inv, ry1 + float(best[11]) * inv),
+                (rx1 + float(best[12]) * inv, ry1 + float(best[13]) * inv),
+            ]
+            return (fx1, fy1, fx2, fy2, float(best[-1]), lm5)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Local ROI YuNet failed: %s", exc)
+            return None
+
     def _get_haar_face_cascade(self) -> cv2.CascadeClassifier:
         def _loader() -> cv2.CascadeClassifier:
             cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
@@ -739,7 +814,8 @@ class AIForgeryAndPeopleService:
             results = model.predict(
                 source=rgb_array,
                 classes=[0],
-                conf=max(min_conf, 0.40),
+                conf=max(0.28, min(min_conf, 0.35)),
+                iou=0.68,
                 imgsz=960,
                 device=0 if self._manager.device == "cuda" else "cpu",
                 half=self._manager.fp16_enabled,
@@ -888,20 +964,41 @@ class AIForgeryAndPeopleService:
                     }
                 )
 
-            # 2. Keep prominent foreground faceless people ONLY if not edge-clipped shoulders
-            #    and not distant background bystanders.
+            # 2. Stage-2 local ROI YuNet on unmatched YOLO boxes (upper 48% head region, 2x upscale)
+            #    so visible faces in crowded groups never remain "Yüz Yok".
+            matched_face_boxes = [c["bbox_px"] for c in candidates if c["face_found"]]
             if yolo_boxes:
                 for yidx, (x1, y1, x2, y2, yconf) in enumerate(yolo_boxes):
                     if yidx in used_yolo:
                         continue
                     cx1, cy1, cx2, cy2 = max(0, x1), max(0, y1), min(w, x2), min(h, y2)
                     bw, bh = cx2 - cx1, cy2 - cy1
+                    if yconf >= 0.38 and bh >= max_body_h * 0.25:
+                        roi_hit = self._detect_yunet_in_roi(rgb_array, (cx1, cy1, cx2, cy2))
+                        if roi_hit is not None:
+                            rfx1, rfy1, rfx2, rfy2, rfscore, rlm5 = roi_hit
+                            rbox = (rfx1, rfy1, rfx2, rfy2)
+                            if not any(_bbox_iou(rbox, fb) >= 0.40 for fb in matched_face_boxes):
+                                matched_face_boxes.append(rbox)
+                                matched_body_boxes.append((cx1, cy1, cx2, cy2))
+                                used_yolo.add(yidx)
+                                candidates.append(
+                                    {
+                                        "conf": round(max(yconf, rfscore) * 100.0, 1),
+                                        "face_found": True,
+                                        "bbox_px": rbox,
+                                        "landmarks_5pt": rlm5,
+                                    }
+                                )
+                                continue
+
+                    # 3. Still no face found: keep only prominent non-edge foreground people
                     is_edge_sliver = cx1 <= int(w * 0.025) or cx2 >= int(w * 0.975)
                     if is_edge_sliver:
                         continue
                     if yconf < 0.72 or bh < max_body_h * 0.50 or bw < w * 0.12:
                         continue
-                    if any(_bbox_iou((cx1, cy1, cx2, cy2), mb) >= 0.35 for mb in matched_body_boxes):
+                    if any(_bbox_iou((cx1, cy1, cx2, cy2), mb) >= 0.55 for mb in matched_body_boxes):
                         continue
                     candidates.append(
                         {
@@ -951,6 +1048,8 @@ class AIForgeryAndPeopleService:
                 box = cand["bbox_px"]
                 lm5 = cand.get("landmarks_5pt")
                 face_candidate_indices.append(idx)
+                # InsightFace Attribute.get() official spec: 96x96 RGB float32 [0..255],
+                # scale = 96 / (max(w, h) * 1.5), rotate = 0, constant zero border.
                 aligned_96_crops.append(
                     _align_and_crop_face_rgb(
                         loaded.rgb_array,
@@ -959,8 +1058,11 @@ class AIForgeryAndPeopleService:
                         output_size=96,
                         scale_factor=1.50,
                         y_shift_ratio=0.0,
+                        align_eyes=False,
+                        constant_border=True,
                     )
                 )
+                # FairFace ViT benefits from 5-point eye alignment + 1.70x square head/hair margin
                 aligned_224 = _align_and_crop_face_rgb(
                     loaded.rgb_array,
                     box,
@@ -968,6 +1070,8 @@ class AIForgeryAndPeopleService:
                     output_size=224,
                     scale_factor=1.70,
                     y_shift_ratio=0.05,
+                    align_eyes=True,
+                    constant_border=False,
                 )
                 aligned_vit_pil_crops.append(Image.fromarray(aligned_224, mode="RGB"))
 

@@ -504,14 +504,31 @@ def test_foreground_face_filter_drops_duplicates_and_background_bystanders() -> 
     kept_group = _filter_foreground_faces(group_faces, img_w=1000, img_h=1000)
     assert len(kept_group) == 6
 
+    # Selfie perspective (deneme8.jpeg): 1 giant close-up selfie face (288px) + 8 friends (51-74px) -> keeps all 9
+    selfie_group = [
+        (102, 108, 166, 180, 0.93),
+        (171, 174, 227, 241, 0.94),
+        (454, 217, 496, 268, 0.93),
+        (525, 145, 575, 201, 0.93),
+        (703, 205, 744, 256, 0.94),
+        (777, 167, 820, 219, 0.95),
+        (939, 172, 995, 237, 0.94),
+        (1029, 306, 1262, 594, 0.94),
+        (1087, 161, 1148, 235, 0.94),
+    ]
+    kept_selfie = _filter_foreground_faces(selfie_group, img_w=1280, img_h=720)
+    assert len(kept_selfie) == 9
+
 
 def test_eye_alignment_and_hybrid_age_fusion() -> None:
-    """White-Box: verify 5-point eye alignment output sizes and adaptive hybrid age fusion."""
+    """White-Box: verify 5-point eye alignment output sizes and calibrated hybrid age fusion."""
     import numpy as np
 
     img = np.full((400, 400, 3), 120, dtype=np.uint8)
     lm5 = [(175.0, 180.0), (225.0, 192.0), (200.0, 210.0), (182.0, 232.0), (218.0, 238.0)]
-    crop_96 = _align_and_crop_face_rgb(img, (150, 150, 250, 250), lm5, output_size=96, scale_factor=1.5)
+    crop_96 = _align_and_crop_face_rgb(
+        img, (150, 150, 250, 250), lm5, output_size=96, scale_factor=1.5, align_eyes=False, constant_border=True
+    )
     crop_224 = _align_and_crop_face_rgb(img, (150, 150, 250, 250), lm5, output_size=224, scale_factor=1.7)
     assert crop_96.shape == (96, 96, 3)
     assert crop_224.shape == (224, 224, 3)
@@ -520,10 +537,10 @@ def test_eye_alignment_and_hybrid_age_fusion() -> None:
     assert _fuse_hybrid_age(46.0, 30.0) >= 40.0
     assert _fuse_hybrid_age(74.0, 58.0) >= 68.0
     # Child: FairFace prevents InsightFace overestimation
-    assert _fuse_hybrid_age(26.0, 11.0) <= 16.0
-    # Young adult: balanced blend
-    ya_age = _fuse_hybrid_age(27.0, 23.0)
-    assert ya_age is not None and 23.5 <= ya_age <= 25.5
+    assert _fuse_hybrid_age(26.0, 11.0) == 11.0
+    # Bearded 20s young adult (deneme8 selfie taker): InsightFace +12yr bias capped -> stays ~24-26
+    ya_age = _fuse_hybrid_age(36.0, 24.5)
+    assert ya_age is not None and 24.0 <= ya_age <= 26.0
     # Single-model fallbacks
     assert _fuse_hybrid_age(33.2, None) == 33.2
     assert _fuse_hybrid_age(None, 24.5) == 24.5
