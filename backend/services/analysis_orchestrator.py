@@ -335,6 +335,6 @@ class AnalysisOrchestrator:
             items=[self.to_response_dto(rec) for rec in records],
         )
 
-    def get_detail(self, report_code: str) -> AnalysisRecordResponse:
-        record = self._repo.get_by_report_code(report_code)
+    def get_detail(self, report_code: str, user_id: uuid.UUID | None = None) -> AnalysisRecordResponse:
+        record = self._repo.get_by_report_code(report_code, user_id=user_id)
         return self.to_response_dto(record)

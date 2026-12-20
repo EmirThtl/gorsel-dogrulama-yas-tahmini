@@ -230,10 +230,13 @@
       const res = await VV.api.listAnalyses({ page: 1, pageSize: 3 });
       renderRecentList(res.items);
       renderRecord(res.items[0] || null);
-    } catch {
+    } catch (err) {
       renderRecentList([]);
       renderEmptyState();
-      VV.showToast("API sunucusu (api.emirthtl.me) bekleniyor; kurulum sonrası canlı analiz aktif olacak.", "info");
+      VV.showToast(
+        (err && err.message) || "API sunucusuna (api.emirthtl.me) bağlanılamadı.",
+        err && err.status === 401 ? "error" : "info"
+      );
     }
   }
 

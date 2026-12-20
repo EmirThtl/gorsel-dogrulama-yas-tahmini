@@ -332,6 +332,7 @@
 
     async signOut() {
       const sb = getSupabase();
+      imageCache.clear();
       await sb.auth.signOut();
     },
 
@@ -871,25 +872,57 @@
     window.print();
   }
 
-  async function backendRequest(path, options) {
-    const opts = options || {};
-    const headers = new Headers(opts.headers || {});
+  async function resolveFreshAccessToken(forceRefresh) {
     try {
       const sb = getSupabase();
+      if (forceRefresh) {
+        const { data } = await sb.auth.refreshSession();
+        return data?.session?.access_token || null;
+      }
       const { data } = await sb.auth.getSession();
-      const token = data?.session?.access_token;
+      const session = data?.session;
+      if (!session) {
+        return null;
+      }
+      const expiresAtSec = Number(session.expires_at || 0);
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (expiresAtSec > 0 && expiresAtSec - nowSec < 60) {
+        const refreshed = await sb.auth.refreshSession();
+        if (refreshed.data?.session?.access_token) {
+          return refreshed.data.session.access_token;
+        }
+      }
+      return session.access_token || null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function backendRequest(path, options) {
+    const opts = options || {};
+    const sendWithToken = async (token) => {
+      const headers = new Headers(opts.headers || {});
       if (token) {
         headers.set("Authorization", `Bearer ${token}`);
       }
-    } catch {
-      // Proceed without token if session unavailable
-    }
+      return fetch(`${API_CONFIG.apiBaseUrl}${path}`, {
+        method: opts.method || "GET",
+        headers,
+        body: opts.body,
+        cache: "no-store",
+      });
+    };
 
-    const response = await fetch(`${API_CONFIG.apiBaseUrl}${path}`, {
-      method: opts.method || "GET",
-      headers,
-      body: opts.body,
-    });
+    const token = await resolveFreshAccessToken(false);
+    let response = await sendWithToken(token);
+
+    // If token just expired or was rotated, refresh Supabase session once and retry
+    if (response.status === 401) {
+      const freshToken = await resolveFreshAccessToken(true);
+      if (freshToken && freshToken !== token) {
+        response = await sendWithToken(freshToken);
+      }
+    }
 
     if (response.status === 204) {
       return null;

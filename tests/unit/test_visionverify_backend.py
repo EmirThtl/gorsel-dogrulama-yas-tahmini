@@ -2,6 +2,7 @@
 
 import io
 
+from fastapi import Response
 from PIL import Image, PngImagePlugin
 import pytest
 from sqlalchemy import create_engine, event
@@ -12,7 +13,7 @@ from backend.api.routes.analyses import get_analysis_detail, list_analyses
 from backend.api.routes.auth import login, register, update_profile
 from backend.api.routes.health import get_health
 from backend.core.config import Settings
-from backend.core.exceptions import UnsupportedImageError
+from backend.core.exceptions import NotFoundError, UnsupportedImageError
 from backend.core.model_manager import AIModelManager
 from backend.core.security import decode_access_token
 from backend.db.database import Base, _enable_sqlite_foreign_keys, reset_engine_for_testing
@@ -21,7 +22,10 @@ from backend.repositories.user_repository import UserRepository
 from backend.schemas.api_schemas import LoginRequest, RegisterRequest, UpdateProfileRequest
 from backend.services.ai_and_people_service import (
     AIForgeryAndPeopleService,
+    _build_hf_inspection_views,
     _extract_ai_probability_from_logits,
+    _fuse_ensemble_decision,
+    _fuse_hf_view_scores,
 )
 from backend.services.analysis_orchestrator import AnalysisOrchestrator
 from backend.services.auth_service import AuthService
@@ -174,8 +178,10 @@ def test_full_ntier_auth_settings_and_analysis_persistence() -> None:
             assert not created.imageUrl.startswith("data:image/")
             assert created.imageUrl.startswith(("storage://", "https://"))
 
-            # 5. History route with KPI & pagination
+            # 5. History route with KPI, pagination & strict per-user isolation
+            hist_resp = Response()
             history = list_analyses(
+                response=hist_resp,
                 q="kampus",
                 date="all",
                 status="all",
@@ -185,13 +191,66 @@ def test_full_ntier_auth_settings_and_analysis_persistence() -> None:
                 current_user=user_entity,
                 orchestrator=orchestrator,
             )
+            assert hist_resp.headers["Cache-Control"] == "no-store, private"
             assert history.kpi.total == 1
             assert history.items[0].id == created.id
 
-            # 6. Detail route by report_code
-            detail = get_analysis_detail(report_code=created.id, orchestrator=orchestrator)
+            # 6. Detail route by report_code (owner succeeds)
+            detail_resp = Response()
+            detail = get_analysis_detail(
+                report_code=created.id,
+                response=detail_resp,
+                current_user=user_entity,
+                orchestrator=orchestrator,
+            )
             assert detail.id == created.id
             assert detail.filename == "kampus_test.png"
+
+            # 7. Second user cannot see first user's history or report detail (IDOR blocked)
+            reg_b = register(
+                RegisterRequest(
+                    full_name="Test User B",
+                    email="userb@example.com",
+                    password="Vision2026!",
+                ),
+                service=auth_service,
+            )
+            user_b = auth_service.get_user(reg_b.user.id)
+            created_b = orchestrator.run_and_persist(
+                filename="userb_only.png",
+                raw_bytes=_make_png_bytes(320, 240),
+                user_id=user_b.id,
+                analysis_mode="standard",
+            )
+            # Also persist an orphan record (user_id=None) and ensure neither user sees it
+            orchestrator.run_and_persist(
+                filename="orphan.png",
+                raw_bytes=_make_png_bytes(320, 240),
+                user_id=None,
+                analysis_mode="standard",
+            )
+
+            hist_b = list_analyses(
+                response=Response(),
+                q="",
+                date="all",
+                status="all",
+                people="all",
+                page=1,
+                page_size=10,
+                current_user=user_b,
+                orchestrator=orchestrator,
+            )
+            assert hist_b.kpi.total == 1
+            assert [item.id for item in hist_b.items] == [created_b.id]
+
+            with pytest.raises(NotFoundError):
+                get_analysis_detail(
+                    report_code=created.id,
+                    response=Response(),
+                    current_user=user_b,
+                    orchestrator=orchestrator,
+                )
     finally:
         reset_engine_for_testing(None)
         AIModelManager.reset_for_testing()
@@ -242,3 +301,59 @@ def test_missing_exif_is_neutral_and_caps_trust_score() -> None:
     assert "signals" in ai_res.heatmap_data
     assert "fft_pct" in ai_res.heatmap_data["signals"]
     assert "ela_uniformity_pct" in ai_res.heatmap_data["signals"]
+
+
+def test_whatsapp_compressed_ai_corroboration_vs_real_photo() -> None:
+    """White-Box: WhatsApp-compressed AI portrait is flagged while real photos stay Verified."""
+    # 1. Multi-view builder generates full + portrait + native detail crops for 1200x1599 portraits
+    import numpy as np
+
+    pil_portrait = Image.new("RGB", (1200, 1599), color=(115, 110, 105))
+    views = _build_hf_inspection_views(pil_portrait, np.asarray(pil_portrait), face_cascade=None)
+    assert [name for name, _ in views] == ["full", "upper_center", "native_detail"]
+
+    # 2. Multi-view fusion boosts compressed AI crops without inflating clean real photos
+    assert _fuse_hf_view_scores({"full": 25.5, "face_portrait": 72.0, "native_detail": 64.0}) >= 65.0
+    assert _fuse_hf_view_scores({"full": 0.1, "upper_center": 4.0, "native_detail": 2.0}) < 5.0
+
+    # 3. Exact deneme.jpeg (WhatsApp AI) signal -> flagged as AI-suspicious
+    wa_ens, wa_is_ai, wa_corr, _ = _fuse_ensemble_decision(
+        model1_pct=25.5,
+        model2_pct=58.7,
+        chromatic_noise_pct=92.0,
+        hf_active=True,
+        has_ai_tags=False,
+        has_exif=False,
+        threshold=45.0,
+    )
+    assert wa_corr is True
+    assert wa_is_ai is True
+    assert wa_ens >= 52.0
+
+    # 4. Exact real webcam photo (WIN_20261220...) -> stays natural/verified
+    real_ens, real_is_ai, real_corr, _ = _fuse_ensemble_decision(
+        model1_pct=0.1,
+        model2_pct=62.6,
+        chromatic_noise_pct=31.5,
+        hf_active=True,
+        has_ai_tags=False,
+        has_exif=True,
+        threshold=45.0,
+    )
+    assert real_corr is False
+    assert real_is_ai is False
+    assert real_ens < 20.0
+
+    # 5. Real camera photo shared via WhatsApp (EXIF stripped, low HF & low chromatic noise) -> natural
+    wa_real_ens, wa_real_is_ai, wa_real_corr, _ = _fuse_ensemble_decision(
+        model1_pct=2.4,
+        model2_pct=42.0,
+        chromatic_noise_pct=28.0,
+        hf_active=True,
+        has_ai_tags=False,
+        has_exif=False,
+        threshold=45.0,
+    )
+    assert wa_real_corr is False
+    assert wa_real_is_ai is False
+    assert wa_real_ens < 20.0

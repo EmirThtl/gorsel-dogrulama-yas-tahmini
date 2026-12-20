@@ -1,5 +1,6 @@
 """FastAPI dependencies supporting both Supabase Auth JWTs and local JWTs."""
 
+import logging
 import uuid
 
 from fastapi import Depends, Header
@@ -12,6 +13,8 @@ from backend.core.security import decode_access_token
 from backend.db.database import get_db_session
 from backend.db.models import User, UserPreference
 from backend.repositories.user_repository import UserRepository
+
+logger = logging.getLogger(__name__)
 
 
 def _extract_bearer_token(authorization: str | None) -> str | None:
@@ -29,18 +32,22 @@ def _verify_supabase_token(token: str) -> dict | None:
     base = settings.supabase_url.rstrip("/")
     api_key = settings.supabase_publishable_key.strip() or settings.supabase_service_role_key.strip()
     if not base or not api_key:
+        logger.warning("Supabase Auth verification skipped: SUPABASE_URL or API key is empty.")
         return None
 
-    try:
-        with httpx.Client(timeout=8.0) as client:
-            resp = client.get(
-                f"{base}/auth/v1/user",
-                headers={"Authorization": f"Bearer {token}", "apikey": api_key},
-            )
-            if resp.status_code == 200:
-                return resp.json()
-    except httpx.HTTPError:
-        return None
+    for attempt in range(2):
+        try:
+            with httpx.Client(timeout=10.0) as client:
+                resp = client.get(
+                    f"{base}/auth/v1/user",
+                    headers={"Authorization": f"Bearer {token}", "apikey": api_key},
+                )
+                if resp.status_code == 200:
+                    return resp.json()
+                logger.warning("Supabase /auth/v1/user returned HTTP %s", resp.status_code)
+                return None
+        except httpx.HTTPError as exc:
+            logger.warning("Supabase /auth/v1/user attempt %d failed: %s", attempt + 1, exc)
     return None
 
 
@@ -59,6 +66,10 @@ def _sync_supabase_user(session: Session, sb_user: dict) -> User | None:
     existing = repo.get_by_id(uid)
     if existing is not None:
         return existing
+
+    existing_by_email = repo.get_by_email(email)
+    if existing_by_email is not None:
+        return existing_by_email
 
     meta = sb_user.get("user_metadata") or {}
     full_name = str(meta.get("full_name") or email.split("@")[0]).strip()

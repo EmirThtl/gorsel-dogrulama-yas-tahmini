@@ -17,6 +17,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+from PIL import Image
 
 from backend.core.config import Settings, get_settings
 from backend.core.model_manager import AIModelManager
@@ -113,6 +114,110 @@ def _extract_ai_probability_from_logits(probs: list[float], id2label: dict[int, 
     return max(0.0, min(1.0, probs[0] if probs else 0.5))
 
 
+def _clamp_square_crop(
+    pil_image: Image.Image, center_x: float, center_y: float, side: int
+) -> Image.Image:
+    """Return a clamped square PIL crop around (center_x, center_y)."""
+    w, h = pil_image.size
+    safe_side = max(128, min(side, w, h))
+    half = safe_side / 2.0
+    left = int(round(max(0.0, min(w - safe_side, center_x - half))))
+    top = int(round(max(0.0, min(h - safe_side, center_y - half))))
+    return pil_image.crop((left, top, left + safe_side, top + safe_side))
+
+
+def _build_hf_inspection_views(
+    pil_image: Image.Image,
+    rgb_array: np.ndarray,
+    face_cascade: cv2.CascadeClassifier | None = None,
+) -> list[tuple[str, Image.Image]]:
+    """Build full + native-detail portrait crops so downscaling does not erase WhatsApp AI traces."""
+    views: list[tuple[str, Image.Image]] = [("full", pil_image)]
+    w, h = pil_image.size
+    min_side = min(w, h)
+    if min_side < 384:
+        return views
+
+    focus_x, focus_y = w * 0.5, h * 0.42
+    portrait_side = int(min_side * 0.62)
+    portrait_name = "upper_center"
+
+    if face_cascade is not None and not face_cascade.empty():
+        gray = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2GRAY)
+        faces = face_cascade.detectMultiScale(gray, scaleFactor=1.12, minNeighbors=4, minSize=(48, 48))
+        if len(faces) > 0:
+            fx, fy, fw, fh = max(faces, key=lambda f: f[2] * f[3])
+            focus_x = fx + fw * 0.5
+            focus_y = fy + fh * 0.5
+            portrait_side = max(256, int(max(fw, fh) * 1.75))
+            portrait_name = "face_portrait"
+
+    views.append((portrait_name, _clamp_square_crop(pil_image, focus_x, focus_y, portrait_side)))
+    if min_side >= 720:
+        views.append(("native_detail", _clamp_square_crop(pil_image, focus_x, focus_y, 384)))
+    return views
+
+
+def _fuse_hf_view_scores(view_scores: dict[str, float]) -> float:
+    """Fuse full-frame and native-crop HF probabilities without inflating clean real photos."""
+    full_pct = float(view_scores.get("full", 0.0))
+    crop_scores = [float(v) for k, v in view_scores.items() if k != "full"]
+    if not crop_scores:
+        return round(full_pct, 1)
+
+    crop_max = max(crop_scores)
+    crop_mean = sum(crop_scores) / len(crop_scores)
+    if full_pct >= 12.0:
+        # Full frame already carries non-trivial AI evidence (typical of WhatsApp-compressed AI)
+        fused = max(full_pct, 0.85 * crop_max + 0.15 * full_pct)
+    else:
+        # Full frame looks cleanly natural; require strong multi-crop consensus to move score
+        fused = max(full_pct, 0.50 * crop_mean + 0.50 * full_pct)
+    return round(max(0.0, min(100.0, fused)), 1)
+
+
+def _fuse_ensemble_decision(
+    *,
+    model1_pct: float,
+    model2_pct: float,
+    chromatic_noise_pct: float,
+    hf_active: bool,
+    has_ai_tags: bool,
+    has_exif: bool,
+    threshold: float,
+) -> tuple[float, bool, bool, str]:
+    """Combine deep model + spatial forensics with WhatsApp/social-media compression corroboration."""
+    if hf_active:
+        ensemble_pct = round(min(99.0, 0.72 * model1_pct + 0.28 * model2_pct), 1)
+    else:
+        ensemble_pct = round(min(98.0, 0.50 * model1_pct + 0.50 * model2_pct), 1)
+
+    # Recompression (WhatsApp/Instagram) strips EXIF and dampens Swin logits from ~95% to ~20-40%,
+    # while cross-channel VAE chromatic coupling (>=75%) and spatial forensics (>=50%) remain high.
+    compression_corroborated = (
+        hf_active
+        and (not has_exif)
+        and (model1_pct >= 18.0)
+        and (model2_pct >= 50.0 or chromatic_noise_pct >= 75.0)
+    )
+    if compression_corroborated:
+        ensemble_pct = round(min(96.0, max(ensemble_pct + 18.0, threshold + 7.0)), 1)
+
+    strong_hf_hit = hf_active and model1_pct >= 70.0
+    is_ai = ensemble_pct >= threshold or strong_hf_hit or compression_corroborated or has_ai_tags
+
+    if compression_corroborated and not strong_hf_hit and not has_ai_tags:
+        verdict = "AI Üretimi / Sıkıştırılmış Sentetik Görsel Şüphesi (Yeniden Sıkıştırma Etkisi)"
+    elif is_ai:
+        verdict = "AI Üretimi / Sentetik Görsel Şüphesi Yüksek"
+    elif ensemble_pct >= threshold - 10.0 and not has_exif:
+        verdict = "Belirsiz — Orta Düzey Sentetik Sinyal (İnceleme Önerilir)"
+    else:
+        verdict = "Doğal Görüntü Karakteristiği (Düşük AI Riski)"
+
+    return ensemble_pct, is_ai, compression_corroborated, verdict
+
+
 class AIForgeryAndPeopleService:
     """Coordinates 2-model AI forgery detection, YOLOv8n person detection, and age estimation."""
 
@@ -121,8 +226,8 @@ class AIForgeryAndPeopleService:
         self._manager = AIModelManager.get_instance(self._settings)
         self._forensic_signals = ForensicSignalService()
 
-    def _try_hf_ai_detector(self, loaded: LoadedImage) -> float | None:
-        """Run pretrained Hugging Face AI image detector (Organika/sdxl-detector) under Singleton."""
+    def _try_hf_ai_detector(self, loaded: LoadedImage) -> tuple[float, dict[str, float]] | None:
+        """Run pretrained HF AI detector across full + native portrait crops (0 extra RAM)."""
         if self._settings.lightweight_mode:
             return None
         try:
@@ -143,14 +248,25 @@ class AIForgeryAndPeopleService:
 
         try:
             processor, model = self._manager.get_or_load(f"hf_ai:{model_id}", _load_bundle)
+            views = _build_hf_inspection_views(
+                loaded.pil_image,
+                loaded.rgb_array,
+                self._get_haar_face_cascade(),
+            )
+            view_scores: dict[str, float] = {}
             with self._manager.inference_context():
-                inputs = processor(images=loaded.pil_image, return_tensors="pt")
-                if self._manager.device == "cuda":
-                    inputs = {k: v.to("cuda") for k, v in inputs.items()}
-                logits = model(**inputs).logits
-                probs = torch.softmax(logits, dim=-1)[0].detach().cpu().tolist()
-            ai_prob = _extract_ai_probability_from_logits(probs, model.config.id2label)
-            return round(ai_prob * 100.0, 1)
+                for view_name, view_img in views:
+                    inputs = processor(images=view_img, return_tensors="pt")
+                    if self._manager.device == "cuda":
+                        inputs = {k: v.to("cuda") for k, v in inputs.items()}
+                    logits = model(**inputs).logits
+                    probs = torch.softmax(logits, dim=-1)[0].detach().cpu().tolist()
+                    ai_prob = _extract_ai_probability_from_logits(probs, model.config.id2label)
+                    view_scores[view_name] = round(ai_prob * 100.0, 1)
+
+            fused_pct = _fuse_hf_view_scores(view_scores)
+            view_scores["fused"] = fused_pct
+            return fused_pct, view_scores
         except Exception as exc:  # noqa: BLE001
             logger.warning("HF AI detector (%s) unavailable, falling back to FFT/DCT: %s", model_id, exc)
             return None
@@ -166,10 +282,11 @@ class AIForgeryAndPeopleService:
         spectral = self._forensic_signals.analyze_frequency_spectrum(loaded.rgb_array)
         spatial = self._forensic_signals.analyze_spatial_forensics(loaded.rgb_array)
 
-        # Model 1: Pretrained HF Vision Detector (preferred) or independent FFT/DCT spectral detector
-        hf_score = self._try_hf_ai_detector(loaded)
-        hf_active = hf_score is not None
-        model1_pct = hf_score if hf_score is not None else spectral.combined_spectral_pct
+        # Model 1: Pretrained HF Vision Detector (multi-view) or independent FFT/DCT spectral detector
+        hf_result = self._try_hf_ai_detector(loaded)
+        hf_active = hf_result is not None
+        hf_views = hf_result[1] if hf_result is not None else {}
+        model1_pct = hf_result[0] if hf_result is not None else spectral.combined_spectral_pct
 
         # Model 2: Independent Spatial Forensic Signal Engine (ELA + SRM + Chromatic + Texture)
         model2_pct = spatial.combined_forensic_pct
@@ -179,31 +296,23 @@ class AIForgeryAndPeopleService:
             model1_pct = round(max(model1_pct, 84.0), 1)
             model2_pct = round(max(model2_pct, 76.0), 1)
 
-        if hf_active:
-            # Pretrained deep model carries primary weight; spatial forensics corroborates
-            ensemble_pct = round(min(99.0, 0.72 * model1_pct + 0.28 * model2_pct), 1)
-        else:
-            # Pure signal-forensic ensemble: frequency domain (Model 1) + spatial domain (Model 2)
-            base_ensemble = 0.50 * model1_pct + 0.50 * model2_pct
-            # Missing EXIF is neutral, not proof of authenticity; do not suppress borderline signals
-            ensemble_pct = round(min(98.0, base_ensemble), 1)
-
-        threshold = self._settings.ai_forgery_threshold_pct
-        strong_hf_hit = hf_active and model1_pct >= 70.0
-        is_ai = ensemble_pct >= threshold or strong_hf_hit or has_ai_tags
-
-        if is_ai:
-            verdict = "AI Üretimi / Sentetik Görsel Şüphesi Yüksek"
-        elif ensemble_pct >= threshold - 10.0 and not has_exif:
-            verdict = "Belirsiz — Orta Düzey Sentetik Sinyal (İnceleme Önerilir)"
-        else:
-            verdict = "Doğal Görüntü Karakteristiği (Düşük AI Riski)"
+        ensemble_pct, is_ai, compression_corroborated, verdict = _fuse_ensemble_decision(
+            model1_pct=model1_pct,
+            model2_pct=model2_pct,
+            chromatic_noise_pct=spatial.chromatic_noise_pct,
+            hf_active=hf_active,
+            has_ai_tags=has_ai_tags,
+            has_exif=has_exif,
+            threshold=self._settings.ai_forgery_threshold_pct,
+        )
 
         heatmap_data: dict[str, Any] = {
             "engine_mode": "hf_pretrained_plus_forensics" if hf_active else "fft_dct_plus_ela_srm",
             "hf_model_id": self._settings.ai_detector_model_id if hf_active else None,
             "model1_source": self._settings.ai_detector_model_id if hf_active else "fft_dct_spectrum",
             "model2_source": "srm_ela_local_texture",
+            "hf_views": hf_views,
+            "compression_corroborated": compression_corroborated,
             "signals": {
                 "fft_pct": spectral.fft_score_pct,
                 "dct_pct": spectral.dct_score_pct,

@@ -89,7 +89,14 @@
       dom.kpiRisk.textContent = String(data.kpi.risk);
 
       dom.tbody.replaceChildren();
-      dom.emptyMsg.textContent = "Seçili filtrelere uygun analiz kaydı bulunamadı.";
+      const hasActiveFilters =
+        Boolean(filters.q.trim()) ||
+        filters.date !== "all" ||
+        filters.status !== "all" ||
+        filters.people !== "all";
+      dom.emptyMsg.textContent = hasActiveFilters
+        ? "Seçili filtrelere uygun analiz kaydı bulunamadı."
+        : "Bu hesaba ait henüz analiz kaydı bulunmuyor.";
       dom.emptyMsg.classList.toggle("hidden", data.items.length > 0);
 
       data.items.forEach((rec) => {
@@ -139,9 +146,15 @@
       });
 
       renderPagination(data.total_filtered, data.total_pages, data.page_size);
-    } catch {
+    } catch (err) {
       dom.tbody.replaceChildren();
-      dom.emptyMsg.textContent = "API sunucusuna (api.emirthtl.me) bağlanılamadı. Sunucu kurulumundan sonra kayıtlarınız burada listelenecek.";
+      if (err && err.status === 401) {
+        dom.emptyMsg.textContent = "Oturum süreniz dolmuş olabilir. Lütfen çıkış yapıp tekrar giriş yapın.";
+      } else {
+        dom.emptyMsg.textContent =
+          (err && err.message) ||
+          "Analiz geçmişi yüklenemedi. Lütfen sayfayı yenileyip tekrar deneyin.";
+      }
       dom.emptyMsg.classList.remove("hidden");
     }
   }

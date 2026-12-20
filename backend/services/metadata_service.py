@@ -25,6 +25,9 @@ _AI_SIGNATURES: tuple[tuple[str, str], ...] = (
     ("invokeai", "InvokeAI"),
     ("flux", "Flux AI"),
     ("google imagen", "Google Imagen"),
+    ("imagen 3", "Google Imagen"),
+    ("gemini", "Google Gemini AI"),
+    ("chatgpt", "OpenAI ChatGPT / DALL-E"),
     ("leonardo.ai", "Leonardo AI"),
 )
 
@@ -126,8 +129,14 @@ class MetadataScannerService:
             xmp_text = xmp_match.group(0).decode("utf-8", errors="ignore")
             findings.append(("XMP", "xmpmeta", xmp_text[:600]))
 
-        if b"c2pa" in raw_bytes.lower() or b"jumb" in raw_bytes:
-            findings.append(("C2PA", "c2pa_manifest", "Content Credentials (C2PA) bloğu tespit edildi"))
+        c2pa_idx = raw_bytes.lower().find(b"c2pa")
+        if c2pa_idx == -1:
+            c2pa_idx = raw_bytes.find(b"jumb")
+        if c2pa_idx != -1:
+            snippet_bytes = raw_bytes[max(0, c2pa_idx - 256) : c2pa_idx + 8192]
+            printable = re.sub(rb"[^\x20-\x7e]+", b" ", snippet_bytes).decode("ascii", errors="ignore").strip()
+            c2pa_text = printable[:1200] if printable else "Content Credentials (C2PA) bloğu tespit edildi"
+            findings.append(("C2PA", "c2pa_manifest", c2pa_text))
 
         return findings
 

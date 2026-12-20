@@ -28,9 +28,9 @@ class AnalysisRepository:
         analysis.ai_tags.extend(ai_tags)
         self._session.add(analysis)
         self._session.commit()
-        return self.get_by_report_code(analysis.report_code)
+        return self.get_by_report_code(analysis.report_code, user_id=analysis.user_id)
 
-    def get_by_report_code(self, report_code: str) -> Analysis:
+    def get_by_report_code(self, report_code: str, user_id: uuid.UUID | None = None) -> Analysis:
         stmt = (
             select(Analysis)
             .options(
@@ -40,6 +40,8 @@ class AnalysisRepository:
             )
             .where(Analysis.report_code == report_code)
         )
+        if user_id is not None:
+            stmt = stmt.where(Analysis.user_id == user_id)
         record = self._session.scalars(stmt).first()
         if record is None:
             raise NotFoundError(f"#{report_code} numaralı analiz kaydı bulunamadı.")
