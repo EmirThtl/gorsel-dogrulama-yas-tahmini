@@ -17,6 +17,7 @@ Architecture (CPU-friendly for 4 GB RAM VDS & CUDA FP16 for RTX 3050):
 
 from dataclasses import dataclass
 import logging
+import math
 import re
 from typing import Any
 
@@ -176,7 +177,6 @@ def _crop_padded_face_pil(
     h, w = rgb_array.shape[:2]
     fw = max(1, bx2 - bx1)
     fh = max(1, by2 - by1)
-    # Square crop prevents aspect-ratio distortion when ViT resizes to 224x224
     side = int(round(max(fw, fh) * (1.0 + 2.0 * pad_ratio)))
     cx = (bx1 + bx2) / 2.0
     cy = (by1 + by2) / 2.0 - fh * 0.05
@@ -186,6 +186,65 @@ def _crop_padded_face_pil(
     x2 = min(w, int(round(cx + half)))
     y2 = min(h, int(round(cy + half)))
     return Image.fromarray(rgb_array[y1:y2, x1:x2], mode="RGB")
+
+
+def _align_and_crop_face_rgb(
+    rgb_array: np.ndarray,
+    box: tuple[int, int, int, int],
+    landmarks_5pt: list[tuple[float, float]] | None,
+    *,
+    output_size: int,
+    scale_factor: float,
+    y_shift_ratio: float = 0.0,
+) -> np.ndarray:
+    """Eye-level 2D affine face alignment using YuNet 5-point landmarks with LANCZOS4 resampling."""
+    bx1, by1, bx2, by2 = box
+    fw = max(1.0, float(bx2 - bx1))
+    fh = max(1.0, float(by2 - by1))
+    cx = (bx1 + bx2) / 2.0
+    cy = (by1 + by2) / 2.0 - fh * y_shift_ratio
+
+    angle_deg = 0.0
+    if landmarks_5pt is not None and len(landmarks_5pt) >= 2:
+        dx = landmarks_5pt[1][0] - landmarks_5pt[0][0]
+        dy = landmarks_5pt[1][1] - landmarks_5pt[0][1]
+        if abs(dx) > 1e-3:
+            raw_angle = math.degrees(math.atan2(dy, dx))
+            if 2.0 <= abs(raw_angle) <= 35.0:
+                angle_deg = raw_angle
+
+    scale = float(output_size) / max(1.0, max(fw, fh) * scale_factor)
+    matrix = cv2.getRotationMatrix2D((cx, cy), angle_deg, scale)
+    matrix[0, 2] += (output_size / 2.0) - cx
+    matrix[1, 2] += (output_size / 2.0) - cy
+    return cv2.warpAffine(
+        rgb_array,
+        matrix,
+        (output_size, output_size),
+        flags=cv2.INTER_LANCZOS4,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+
+
+def _fuse_hybrid_age(insightface_age: float | None, fairface_age: float | None) -> float | None:
+    """Fuse continuous InsightFace ONNX age with FairFace ViT age across all age brackets."""
+    if insightface_age is None and fairface_age is None:
+        return None
+    if insightface_age is None:
+        return round(max(1.0, min(85.0, float(fairface_age))), 1)
+    if fairface_age is None:
+        return round(max(1.0, min(85.0, float(insightface_age))), 1)
+
+    if insightface_age >= 42.0:
+        # FairFace 10-year bucket expectation pulls 45-80yo down toward ~30; trust InsightFace regression more
+        fused = 0.72 * insightface_age + 0.28 * fairface_age
+    elif fairface_age <= 16.0:
+        # InsightFace tends to overestimate children/early teens; trust FairFace more
+        fused = 0.28 * insightface_age + 0.72 * fairface_age
+    else:
+        # Balanced young-adult / adult fusion preserving FairFace calibration + InsightFace continuity
+        fused = 0.42 * insightface_age + 0.58 * fairface_age
+    return round(max(1.0, min(85.0, fused)), 1)
 
 
 def _bbox_iou(box_a: tuple[int, int, int, int], box_b: tuple[int, int, int, int]) -> float:
@@ -205,37 +264,44 @@ def _bbox_iou(box_a: tuple[int, int, int, int], box_b: tuple[int, int, int, int]
 
 
 def _filter_foreground_faces(
-    faces: list[tuple[int, int, int, int, float]],
+    faces: list[tuple[Any, ...]],
     img_w: int,
     img_h: int,
     min_rel_height: float = 0.36,
-    min_norm_height: float = 0.032,
-) -> list[tuple[int, int, int, int, float]]:
-    """Keep primary foreground faces and drop tiny distant background passersby & duplicates."""
+    min_norm_height: float = 0.018,
+) -> list[tuple[Any, ...]]:
+    """Keep foreground subjects (adapting to group vs portrait scenes) and drop duplicates/bystanders."""
     if not faces:
         return []
 
-    # 1. Deduplicate overlapping detections (IoU >= 0.35), keeping highest score
-    ordered = sorted(faces, key=lambda f: f[4], reverse=True)
-    deduped: list[tuple[int, int, int, int, float]] = []
+    # 1. Deduplicate overlapping detections (IoU >= 0.40), keeping highest detector score
+    ordered = sorted(faces, key=lambda f: float(f[4]), reverse=True)
+    deduped: list[tuple[Any, ...]] = []
     for cand in ordered:
-        cbox = (cand[0], cand[1], cand[2], cand[3])
-        if any(_bbox_iou(cbox, (k[0], k[1], k[2], k[3])) >= 0.35 for k in deduped):
+        cbox = (int(cand[0]), int(cand[1]), int(cand[2]), int(cand[3]))
+        if any(_bbox_iou(cbox, (int(k[0]), int(k[1]), int(k[2]), int(k[3]))) >= 0.40 for k in deduped):
             continue
         deduped.append(cand)
 
-    # 2. Compute reference foreground face height using 2nd-largest face when 3+ faces exist
-    # so a single close-up selfie taker does not discard a whole group of friends behind them.
-    heights = sorted((f[3] - f[1] for f in deduped), reverse=True)
-    ref_h = heights[1] if len(heights) >= 3 else heights[0]
-    min_px_h = max(18.0, ref_h * min_rel_height, img_h * min_norm_height)
+    # 2. Scene-aware threshold: true group photos have >=4 faces within 42% of max height
+    #    (relax relative cutoff to 0.26 so children & back-row members stay); portraits keep 0.36
+    #    so distant passersby behind 1-3 close-up subjects are dropped.
+    heights = sorted((int(f[3]) - int(f[1]) for f in deduped), reverse=True)
+    max_h = heights[0]
+    near_max_count = sum(1 for fh in heights if fh >= 0.42 * max_h)
+    is_group_scene = near_max_count >= 4
+
+    ref_h = heights[1] if (is_group_scene and len(heights) >= 3) else max_h
+    effective_rel = min(min_rel_height, 0.26) if is_group_scene else min_rel_height
+    min_px_h = max(14.0, ref_h * effective_rel, img_h * min_norm_height)
+    min_px_w = max(12.0, img_w * 0.014)
 
     kept = [
         f
         for f in deduped
-        if (f[3] - f[1]) >= min_px_h and (f[2] - f[0]) >= max(16.0, img_w * 0.022)
+        if (int(f[3]) - int(f[1])) >= min_px_h and (int(f[2]) - int(f[0])) >= min_px_w
     ]
-    kept.sort(key=lambda f: (f[0], f[1]))
+    kept.sort(key=lambda f: (int(f[0]), int(f[1])))
     return kept
 
 
@@ -585,43 +651,55 @@ class AIForgeryAndPeopleService:
 
         return self._manager.get_or_load("opencv_yunet_path", _resolve)
 
-    def _detect_yunet_faces(self, rgb_array: np.ndarray) -> list[tuple[int, int, int, int, float]] | None:
-        """Run modern CNN YuNet face detector (0 misplaced shirt/wall boxes, ~15ms CPU)."""
+    def _detect_yunet_faces(
+        self, rgb_array: np.ndarray
+    ) -> list[tuple[int, int, int, int, float, list[tuple[float, float]]]] | None:
+        """Run multi-scale (960px + 1440px) YuNet CNN face detector returning boxes + 5 landmarks."""
         model_path = self._get_yunet_model_path()
         if not model_path:
             return None
         try:
             bgr = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2BGR)
             h, w = bgr.shape[:2]
-            scale = min(1.0, 1280.0 / max(h, w))
-            dw = max(64, int(round(w * scale)))
-            dh = max(64, int(round(h * scale)))
-            work = cv2.resize(bgr, (dw, dh), interpolation=cv2.INTER_AREA) if scale < 1.0 else bgr
+            all_faces: list[tuple[int, int, int, int, float, list[tuple[float, float]]]] = []
 
-            detector = cv2.FaceDetectorYN.create(
-                model_path,
-                "",
-                (dw, dh),
-                score_threshold=0.70,
-                nms_threshold=0.30,
-                top_k=50,
-            )
-            _, raw_faces = detector.detect(work)
-            if raw_faces is None or len(raw_faces) == 0:
-                return []
+            for max_side in (960.0, 1440.0):
+                scale = min(1.0, max_side / max(h, w))
+                dw = max(64, int(round(w * scale)))
+                dh = max(64, int(round(h * scale)))
+                work = cv2.resize(bgr, (dw, dh), interpolation=cv2.INTER_AREA) if scale < 1.0 else bgr
 
-            inv_scale = 1.0 / scale
-            faces: list[tuple[int, int, int, int, float]] = []
-            for row in raw_faces:
-                fx, fy, fw, fh = float(row[0]), float(row[1]), float(row[2]), float(row[3])
-                score = float(row[-1])
-                x1 = max(0, int(round(fx * inv_scale)))
-                y1 = max(0, int(round(fy * inv_scale)))
-                x2 = min(w, int(round((fx + fw) * inv_scale)))
-                y2 = min(h, int(round((fy + fh) * inv_scale)))
-                if x2 > x1 + 8 and y2 > y1 + 8:
-                    faces.append((x1, y1, x2, y2, score))
-            return _filter_foreground_faces(faces, w, h)
+                detector = cv2.FaceDetectorYN.create(
+                    model_path,
+                    "",
+                    (dw, dh),
+                    score_threshold=0.58,
+                    nms_threshold=0.30,
+                    top_k=60,
+                )
+                _, raw_faces = detector.detect(work)
+                if raw_faces is not None and len(raw_faces) > 0:
+                    inv_scale = 1.0 / scale
+                    for row in raw_faces:
+                        fx, fy, fw, fh = float(row[0]), float(row[1]), float(row[2]), float(row[3])
+                        score = float(row[-1])
+                        x1 = max(0, int(round(fx * inv_scale)))
+                        y1 = max(0, int(round(fy * inv_scale)))
+                        x2 = min(w, int(round((fx + fw) * inv_scale)))
+                        y2 = min(h, int(round((fy + fh) * inv_scale)))
+                        if x2 > x1 + 8 and y2 > y1 + 8:
+                            lm5 = [
+                                (float(row[4]) * inv_scale, float(row[5]) * inv_scale),
+                                (float(row[6]) * inv_scale, float(row[7]) * inv_scale),
+                                (float(row[8]) * inv_scale, float(row[9]) * inv_scale),
+                                (float(row[10]) * inv_scale, float(row[11]) * inv_scale),
+                                (float(row[12]) * inv_scale, float(row[13]) * inv_scale),
+                            ]
+                            all_faces.append((x1, y1, x2, y2, score, lm5))
+                if scale >= 1.0:
+                    break
+
+            return _filter_foreground_faces(all_faces, w, h)  # type: ignore[return-value]
         except Exception as exc:  # noqa: BLE001
             logger.warning("YuNet inference failed, falling back to Haar: %s", exc)
             return None
@@ -677,6 +755,42 @@ class AIForgeryAndPeopleService:
         boxes.sort(key=lambda b: (b[0], b[1]))
         return boxes
 
+    def _try_insightface_age_batch(self, aligned_96_rgb_crops: list[np.ndarray]) -> list[float] | None:
+        """Predict continuous ages via 1.3 MB InsightFace genderage.onnx on CPU (~5ms/face)."""
+        if self._settings.lightweight_mode or not aligned_96_rgb_crops:
+            return None
+        try:
+            import onnxruntime as ort
+        except ImportError:
+            return None
+
+        def _load_session() -> tuple[Any, str]:
+            local_path = self._settings.resolved_weights_dir / "genderage.onnx"
+            if local_path.exists():
+                model_path = str(local_path)
+            else:
+                from huggingface_hub import hf_hub_download
+
+                model_path = hf_hub_download(
+                    self._settings.insightface_age_repo_id,
+                    self._settings.insightface_age_filename,
+                )
+            session = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
+            return session, session.get_inputs()[0].name
+
+        try:
+            session, input_name = self._manager.get_or_load("onnx_insightface_age", _load_session)
+            ages: list[float] = []
+            for crop in aligned_96_rgb_crops:
+                blob = np.transpose(crop.astype(np.float32), (2, 0, 1))[None, ...]
+                out = session.run(None, {input_name: blob})[0][0]
+                age = max(1.0, min(85.0, float(out[2]) * 100.0))
+                ages.append(round(age, 1))
+            return ages
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("InsightFace genderage.onnx unavailable, using FairFace ViT only: %s", exc)
+            return None
+
     def _try_hf_age_batch(self, face_crops: list[Image.Image]) -> list[float] | None:
         """Predict accurate facial ages using pretrained FairFace ViT (nateraw/vit-age-classifier)."""
         if self._settings.lightweight_mode or not face_crops:
@@ -730,7 +844,7 @@ class AIForgeryAndPeopleService:
         self,
         rgb_array: np.ndarray,
         yolo_boxes: list[tuple[int, int, int, int, float]] | None,
-        yunet_faces: list[tuple[int, int, int, int, float]] | None,
+        yunet_faces: list[tuple[int, int, int, int, float, list[tuple[float, float]]]] | None,
     ) -> list[dict[str, Any]]:
         """Match foreground YuNet faces 1-to-1 to YOLO people while filtering distant bystanders."""
         h, w = rgb_array.shape[:2]
@@ -742,7 +856,7 @@ class AIForgeryAndPeopleService:
             max_body_h = max((b[3] - b[1] for b in (yolo_boxes or [])), default=h)
 
             # 1. Every verified foreground YuNet face becomes a clean 1-to-1 subject (no duplicate faces)
-            for fx1, fy1, fx2, fy2, fscore in yunet_faces:
+            for fx1, fy1, fx2, fy2, fscore, lm5 in yunet_faces:
                 fcx = (fx1 + fx2) / 2.0
                 fcy = (fy1 + fy2) / 2.0
                 best_yidx: int | None = None
@@ -770,11 +884,12 @@ class AIForgeryAndPeopleService:
                         "conf": conf_pct,
                         "face_found": True,
                         "bbox_px": (fx1, fy1, fx2, fy2),
+                        "landmarks_5pt": lm5,
                     }
                 )
 
-            # 2. Keep prominent foreground faceless people (e.g. turned away) ONLY if not edge-clipped
-            #    shoulders and not distant background bystanders.
+            # 2. Keep prominent foreground faceless people ONLY if not edge-clipped shoulders
+            #    and not distant background bystanders.
             if yolo_boxes:
                 for yidx, (x1, y1, x2, y2, yconf) in enumerate(yolo_boxes):
                     if yidx in used_yolo:
@@ -793,6 +908,7 @@ class AIForgeryAndPeopleService:
                             "conf": round(yconf * 100.0, 1),
                             "face_found": False,
                             "bbox_px": (cx1, cy1, cx2, cy2),
+                            "landmarks_5pt": None,
                         }
                     )
         else:
@@ -803,12 +919,13 @@ class AIForgeryAndPeopleService:
             haar_list = [
                 (int(fx), int(fy), int(fx + fw), int(fy + fh), 0.915) for (fx, fy, fw, fh) in raw_faces
             ]
-            for fx1, fy1, fx2, fy2, fscore in _filter_foreground_faces(haar_list, w, h):
+            for f in _filter_foreground_faces(haar_list, w, h):
                 candidates.append(
                     {
-                        "conf": round(fscore * 100.0, 1),
+                        "conf": round(float(f[4]) * 100.0, 1),
                         "face_found": True,
-                        "bbox_px": (fx1, fy1, fx2, fy2),
+                        "bbox_px": (int(f[0]), int(f[1]), int(f[2]), int(f[3])),
+                        "landmarks_5pt": None,
                     }
                 )
 
@@ -818,7 +935,7 @@ class AIForgeryAndPeopleService:
     def detect_people_and_ages(
         self, loaded: LoadedImage, min_confidence_pct: int | None = None
     ) -> PeopleAndAgeOutput:
-        """Detect foreground subjects (YuNet + YOLOv8n) and estimate ages via FairFace ViT."""
+        """Detect foreground subjects (multi-scale YuNet + YOLOv8n) and estimate hybrid ages."""
         h, w = loaded.rgb_array.shape[:2]
         min_conf = (min_confidence_pct / 100.0) if min_confidence_pct else self._settings.person_confidence_threshold
 
@@ -826,19 +943,44 @@ class AIForgeryAndPeopleService:
         yunet_faces = self._detect_yunet_faces(loaded.rgb_array)
         candidates = self._collect_foreground_candidates(loaded.rgb_array, yolo_boxes, yunet_faces)
 
-        face_pil_crops: list[Image.Image] = []
+        aligned_96_crops: list[np.ndarray] = []
+        aligned_vit_pil_crops: list[Image.Image] = []
         face_candidate_indices: list[int] = []
         for idx, cand in enumerate(candidates):
             if cand["face_found"]:
-                bx1, by1, bx2, by2 = cand["bbox_px"]
+                box = cand["bbox_px"]
+                lm5 = cand.get("landmarks_5pt")
                 face_candidate_indices.append(idx)
-                face_pil_crops.append(_crop_padded_face_pil(loaded.rgb_array, bx1, by1, bx2, by2))
+                aligned_96_crops.append(
+                    _align_and_crop_face_rgb(
+                        loaded.rgb_array,
+                        box,
+                        lm5,
+                        output_size=96,
+                        scale_factor=1.50,
+                        y_shift_ratio=0.0,
+                    )
+                )
+                aligned_224 = _align_and_crop_face_rgb(
+                    loaded.rgb_array,
+                    box,
+                    lm5,
+                    output_size=224,
+                    scale_factor=1.70,
+                    y_shift_ratio=0.05,
+                )
+                aligned_vit_pil_crops.append(Image.fromarray(aligned_224, mode="RGB"))
 
-        hf_ages = self._try_hf_age_batch(face_pil_crops)
+        insight_ages = self._try_insightface_age_batch(aligned_96_crops)
+        fairface_ages = self._try_hf_age_batch(aligned_vit_pil_crops)
+
         age_by_candidate: dict[int, float] = {}
         for pos, cand_idx in enumerate(face_candidate_indices):
-            if hf_ages is not None and pos < len(hf_ages):
-                age_by_candidate[cand_idx] = hf_ages[pos]
+            if_age = insight_ages[pos] if insight_ages is not None and pos < len(insight_ages) else None
+            ff_age = fairface_ages[pos] if fairface_ages is not None and pos < len(fairface_ages) else None
+            fused_age = _fuse_hybrid_age(if_age, ff_age)
+            if fused_age is not None:
+                age_by_candidate[cand_idx] = fused_age
             else:
                 bx1, by1, bx2, by2 = candidates[cand_idx]["bbox_px"]
                 age_by_candidate[cand_idx] = self._estimate_face_age_lightweight(

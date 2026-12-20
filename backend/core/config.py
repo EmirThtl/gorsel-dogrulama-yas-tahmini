@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     yolo_model_name: str = Field(default="yolov8n.pt")
     yunet_repo_id: str = Field(default="opencv/face_detection_yunet")
     yunet_filename: str = Field(default="face_detection_yunet_2023mar.onnx")
+    insightface_age_repo_id: str = Field(default="bes-dev/roop")
+    insightface_age_filename: str = Field(default="buffalo_l/genderage.onnx")
     ai_detector_model_id: str = Field(default="wiltodelta/ai-image-detector")
     ai_secondary_model_id: str = Field(default="Organika/sdxl-detector")
     xception_model_id: str = Field(default="xception")

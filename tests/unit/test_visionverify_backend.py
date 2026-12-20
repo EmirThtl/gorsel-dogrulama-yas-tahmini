@@ -22,6 +22,7 @@ from backend.repositories.user_repository import UserRepository
 from backend.schemas.api_schemas import LoginRequest, RegisterRequest, UpdateProfileRequest
 from backend.services.ai_and_people_service import (
     AIForgeryAndPeopleService,
+    _align_and_crop_face_rgb,
     _build_hf_inspection_views,
     _crop_padded_face_pil,
     _expected_age_from_fairface_logits,
@@ -29,6 +30,7 @@ from backend.services.ai_and_people_service import (
     _filter_foreground_faces,
     _fuse_ensemble_decision,
     _fuse_hf_view_scores,
+    _fuse_hybrid_age,
 )
 from backend.services.analysis_orchestrator import AnalysisOrchestrator
 from backend.services.auth_service import AuthService
@@ -489,3 +491,39 @@ def test_foreground_face_filter_drops_duplicates_and_background_bystanders() -> 
     assert len(kept) == 2
     assert kept[0][0] == 100
     assert kept[1][0] == 420
+
+    # Group photo with 5 adults (~80px) + 1 child (~28px = 35% of ref) -> keeps all 6
+    group_faces = [
+        (50, 100, 110, 180, 0.92),
+        (160, 100, 220, 178, 0.91),
+        (270, 100, 330, 176, 0.90),
+        (380, 100, 440, 175, 0.90),
+        (490, 100, 550, 174, 0.89),
+        (600, 150, 624, 178, 0.85),
+    ]
+    kept_group = _filter_foreground_faces(group_faces, img_w=1000, img_h=1000)
+    assert len(kept_group) == 6
+
+
+def test_eye_alignment_and_hybrid_age_fusion() -> None:
+    """White-Box: verify 5-point eye alignment output sizes and adaptive hybrid age fusion."""
+    import numpy as np
+
+    img = np.full((400, 400, 3), 120, dtype=np.uint8)
+    lm5 = [(175.0, 180.0), (225.0, 192.0), (200.0, 210.0), (182.0, 232.0), (218.0, 238.0)]
+    crop_96 = _align_and_crop_face_rgb(img, (150, 150, 250, 250), lm5, output_size=96, scale_factor=1.5)
+    crop_224 = _align_and_crop_face_rgb(img, (150, 150, 250, 250), lm5, output_size=224, scale_factor=1.7)
+    assert crop_96.shape == (96, 96, 3)
+    assert crop_224.shape == (224, 224, 3)
+
+    # Older adult / senior: InsightFace prevents FairFace pull-to-mean
+    assert _fuse_hybrid_age(46.0, 30.0) >= 40.0
+    assert _fuse_hybrid_age(74.0, 58.0) >= 68.0
+    # Child: FairFace prevents InsightFace overestimation
+    assert _fuse_hybrid_age(26.0, 11.0) <= 16.0
+    # Young adult: balanced blend
+    ya_age = _fuse_hybrid_age(27.0, 23.0)
+    assert ya_age is not None and 23.5 <= ya_age <= 25.5
+    # Single-model fallbacks
+    assert _fuse_hybrid_age(33.2, None) == 33.2
+    assert _fuse_hybrid_age(None, 24.5) == 24.5
