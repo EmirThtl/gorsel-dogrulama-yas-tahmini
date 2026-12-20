@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     xception_model_id: str = Field(default="xception")
     mivolo_model_id: str = Field(default="iitolstykh/mivolo_v2")
     mivolo_tta_max_faces: int = Field(default=3, ge=0, le=20)
+    mivolo_age_calibration_offset: float = Field(default=-4.5, ge=-10.0, le=10.0)
     age_model_id: str = Field(default="nateraw/vit-age-classifier")
 
     @property

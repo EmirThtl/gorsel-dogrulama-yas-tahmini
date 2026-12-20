@@ -339,6 +339,33 @@ def _average_tta_ages(orig_ages: list[float], flip_ages: list[float]) -> list[fl
     ]
 
 
+def _calibrate_mivolo_age(raw_age: float, base_offset: float = -4.5) -> float:
+    """Apply smooth piecewise domain calibration correcting MiVOLO v2's positive adult bias.
+
+    Preserves toddlers (<=6) untouched, ramps smoothly across children/teens/early-20s,
+    applies full offset across 30-58 where IMDB-heavy apparent-age bias peaks, and tapers
+    gently for seniors (58-78+).
+    """
+    if base_offset == 0.0:
+        return round(max(1.0, min(85.0, raw_age)), 1)
+
+    if raw_age <= 6.0:
+        scale = 0.0
+    elif raw_age <= 24.0:
+        scale = 0.65 * ((raw_age - 6.0) / 18.0)
+    elif raw_age <= 30.0:
+        scale = 0.65 + 0.35 * ((raw_age - 24.0) / 6.0)
+    elif raw_age <= 58.0:
+        scale = 1.0
+    elif raw_age < 78.0:
+        scale = 1.0 - 0.67 * ((raw_age - 58.0) / 20.0)
+    else:
+        scale = 0.33
+
+    calibrated = raw_age + (base_offset * scale)
+    return round(max(1.0, min(85.0, calibrated)), 1)
+
+
 def _fuse_hybrid_age(insightface_age: float | None, fairface_age: float | None) -> float | None:
     """Fuse FairFace ViT (primary for youth/adults) with InsightFace ONNX (strong for 45+ seniors)."""
     if insightface_age is None and fairface_age is None:
@@ -1000,9 +1027,11 @@ class AIForgeryAndPeopleService:
                         f_flip = [cv2.flip(f, 1) for f in f_chunk]
                         b_flip = [cv2.flip(b, 1) if b is not None else None for b in b_chunk]
                         flip_chunk_ages = _infer_chunk(processor, model, f_flip, b_flip)
-                        predicted_ages.extend(_average_tta_ages(orig_chunk_ages, flip_chunk_ages))
+                        chunk_ages = _average_tta_ages(orig_chunk_ages, flip_chunk_ages)
                     else:
-                        predicted_ages.extend(orig_chunk_ages)
+                        chunk_ages = orig_chunk_ages
+                    offset = self._settings.mivolo_age_calibration_offset
+                    predicted_ages.extend(_calibrate_mivolo_age(age, offset) for age in chunk_ages)
             return predicted_ages
         except Exception as exc:  # noqa: BLE001
             logger.warning("MiVOLO v2 (%s) unavailable, falling back to secondary age estimator: %s", model_id, exc)

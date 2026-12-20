@@ -25,6 +25,7 @@ from backend.services.ai_and_people_service import (
     _align_and_crop_face_rgb,
     _average_tta_ages,
     _build_hf_inspection_views,
+    _calibrate_mivolo_age,
     _crop_body_bgr,
     _crop_mivolo_face_bgr,
     _crop_padded_face_pil,
@@ -592,3 +593,13 @@ def test_mivolo_v2_crop_output_and_tta_averaging() -> None:
     tta_avg = _average_tta_ages([23.4, 41.0], [24.2, 42.6])
     assert tta_avg == [23.8, 41.8]
     assert _average_tta_ages([23.4], [24.2]) == _average_tta_ages([23.4], [24.2])
+
+    # Domain calibration curve: preserves toddlers, smoothly corrects +4..+5yr adult bias
+    assert _calibrate_mivolo_age(4.5, -4.5) == 4.5
+    assert 12.0 <= _calibrate_mivolo_age(13.8, -4.5) <= 13.0
+    assert 19.5 <= _calibrate_mivolo_age(22.9, -4.5) <= 21.0
+    assert 22.5 <= _calibrate_mivolo_age(27.1, -4.5) <= 24.0
+    assert _calibrate_mivolo_age(39.4, -4.5) == 34.9
+    assert _calibrate_mivolo_age(50.4, -4.5) == 45.9
+    assert _calibrate_mivolo_age(74.0, -4.5) >= 71.0
+    assert _calibrate_mivolo_age(30.0, 0.0) == 30.0
