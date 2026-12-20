@@ -178,8 +178,10 @@ class MetadataScannerService:
         if has_ai_tags:
             tools_str = ", ".join(sorted({m.matched_tool for m in matches}))
             ai_summary = f"Tespit Edildi: {tools_str} etiket izleri bulundu."
+        elif has_exif:
+            ai_summary = "Tarandı, kamera EXIF verisi mevcut ve AI üretici imzası bulunmadı."
         else:
-            ai_summary = "Tarandı, AI üretici imzası bulunmadı (Doğal)"
+            ai_summary = "EXIF ve C2PA/XMP bilgisi bulunmadı (Belirsiz / Nötr — kaynak doğrulanamadı)."
 
         return MetadataAnalysisOutput(
             has_exif=has_exif,

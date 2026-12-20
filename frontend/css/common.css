@@ -585,6 +585,12 @@ select:focus-visible {
   border: 1px solid var(--danger-border);
 }
 
+.status-badge--neutral {
+  background-color: rgba(148, 163, 184, 0.14);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
+}
+
 .toast-banner {
   position: fixed;
   top: 78px;

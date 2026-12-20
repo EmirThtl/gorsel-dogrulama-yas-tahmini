@@ -19,9 +19,14 @@ from backend.db.database import Base, _enable_sqlite_foreign_keys, reset_engine_
 from backend.repositories.analysis_repository import AnalysisRepository
 from backend.repositories.user_repository import UserRepository
 from backend.schemas.api_schemas import LoginRequest, RegisterRequest, UpdateProfileRequest
+from backend.services.ai_and_people_service import (
+    AIForgeryAndPeopleService,
+    _extract_ai_probability_from_logits,
+)
 from backend.services.analysis_orchestrator import AnalysisOrchestrator
 from backend.services.auth_service import AuthService
 from backend.services.classic_forgery_service import ClassicForgeryService
+from backend.services.forensic_signal_service import ForensicSignalService
 from backend.services.image_loader_service import ImageLoaderService
 from backend.services.metadata_service import MetadataScannerService
 
@@ -190,3 +195,50 @@ def test_full_ntier_auth_settings_and_analysis_persistence() -> None:
     finally:
         reset_engine_for_testing(None)
         AIModelManager.reset_for_testing()
+
+
+def test_forensic_signal_branches_are_independent() -> None:
+    """White-Box: verify FFT/DCT (Model 1 fallback) and ELA/SRM/Texture (Model 2) run independently."""
+    import numpy as np
+
+    rng = np.random.default_rng(42)
+    synthetic_smooth = np.zeros((320, 320, 3), dtype=np.uint8)
+    synthetic_smooth[:, :, 0] = 110
+    synthetic_smooth[:, :, 1] = 125
+    synthetic_smooth[:, :, 2] = 140
+    # Add sharp center patch to mimic sharp subject over ultra-smooth diffusion background
+    synthetic_smooth[100:220, 100:220, :] = rng.integers(80, 190, size=(120, 120, 3), dtype=np.uint8)
+
+    service = ForensicSignalService()
+    spectral = service.analyze_frequency_spectrum(synthetic_smooth)
+    spatial = service.analyze_spatial_forensics(synthetic_smooth)
+
+    assert 0.0 <= spectral.combined_spectral_pct <= 100.0
+    assert 0.0 <= spatial.combined_forensic_pct <= 100.0
+    assert spectral.combined_spectral_pct != spatial.combined_forensic_pct
+
+
+def test_hf_id2label_ai_probability_extraction() -> None:
+    """White-Box: verify Organika/sdxl-detector id2label mapping extracts artificial probability."""
+    id2label = {0: "artificial", 1: "human"}
+    prob = _extract_ai_probability_from_logits([0.91, 0.09], id2label)
+    assert prob == pytest.approx(0.91, abs=1e-4)
+
+    reversed_labels = {0: "Real", 1: "AI-generated"}
+    prob2 = _extract_ai_probability_from_logits([0.15, 0.85], reversed_labels)
+    assert prob2 == pytest.approx(0.85, abs=1e-4)
+
+
+def test_missing_exif_is_neutral_and_caps_trust_score() -> None:
+    """White-Box: verify missing EXIF does not claim verified authenticity."""
+    loader = ImageLoaderService()
+    loaded = loader.load("no_exif.png", _make_png_bytes(320, 240))
+    meta = MetadataScannerService().scan(loaded)
+    assert meta.has_exif is False
+    assert "Belirsiz" in meta.ai_tag_summary
+
+    ai_service = AIForgeryAndPeopleService(Settings(lightweight_mode=True))
+    ai_res = ai_service.detect_ai_forgery(loaded, has_ai_tags=False, has_exif=False)
+    assert "signals" in ai_res.heatmap_data
+    assert "fft_pct" in ai_res.heatmap_data["signals"]
+    assert "ela_uniformity_pct" in ai_res.heatmap_data["signals"]

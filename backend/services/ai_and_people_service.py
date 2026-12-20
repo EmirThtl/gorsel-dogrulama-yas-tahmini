@@ -1,14 +1,18 @@
-"""User Stories 3, 5 & 6: AI Forgery (Xception + Custom CNN), Person Count, and Age Estimation.
+"""User Stories 3, 5 & 6: AI Forgery Ensemble, Person Detection (YOLOv8n), and Age Estimation.
 
-Architecture:
-- Local RTX 3050 (4 GB VRAM) / VDS with PyTorch + Ultralytics installed:
-  Uses Singleton AIModelManager with CUDA FP16 for YOLOv8n + Xception + CustomForensicCNN + ViT Age.
-- Low-RAM cloud hosts (Render Free 512 MB RAM / LIGHTWEIGHT_MODE=true):
-  Uses OpenCV Haar/DNN face detection + spectral high-frequency noise forensics so the service
-  never hits OOM while still returning structured, deterministic analysis results to Supabase.
+Two-Model AI Forgery Architecture (CPU-friendly for 4 GB RAM VDS & CUDA FP16 for RTX 3050):
+1. Model 1 (Primary Deep Vision Detector):
+   - Pretrained Hugging Face Vision Transformer / Swin AI detector (`Organika/sdxl-detector`)
+     loaded once via Singleton AIModelManager.
+   - Independent fallback when transformers/torch are unavailable: 2D FFT radial spectrum &
+     8x8 DCT AC-energy frequency analyzer.
+2. Model 2 (Forensic CNN / Spatial Signal Analyzer):
+   - Independent SRM multi-kernel noise residual, Error Level Analysis (ELA) spatial uniformity,
+     cross-channel Bayer noise correlation, and local patch texture inconsistency analyzer.
 """
 
 from dataclasses import dataclass
+import logging
 from typing import Any
 
 import cv2
@@ -16,12 +20,27 @@ import numpy as np
 
 from backend.core.config import Settings, get_settings
 from backend.core.model_manager import AIModelManager
+from backend.services.forensic_signal_service import ForensicSignalService
 from backend.services.image_loader_service import LoadedImage
+
+logger = logging.getLogger(__name__)
+
+_AI_LABEL_KEYWORDS: tuple[str, ...] = (
+    "artificial",
+    "ai",
+    "fake",
+    "generated",
+    "synthetic",
+    "deepfake",
+    "sdxl",
+    "diffusion",
+)
+_REAL_LABEL_KEYWORDS: tuple[str, ...] = ("human", "real", "natural", "authentic", "camera")
 
 
 @dataclass(frozen=True)
 class AIForgeryOutput:
-    """Combined Xception + Custom CNN AI forgery assessment."""
+    """Combined 2-model AI forgery assessment with full sub-signal breakdown."""
 
     is_ai_generated: bool
     xception_fake_pct: float
@@ -71,59 +90,138 @@ def _age_to_group(age: float | None) -> str:
     return "İleri Yaş"
 
 
+def _extract_ai_probability_from_logits(probs: list[float], id2label: dict[int, str]) -> float:
+    """Extract AI-generated probability [0..1] dynamically from any HF binary classifier."""
+    ai_prob = 0.0
+    real_prob = 0.0
+    matched_ai = False
+    matched_real = False
+
+    for idx, prob in enumerate(probs):
+        label = str(id2label.get(idx, id2label.get(str(idx), ""))).lower()
+        if any(kw in label for kw in _AI_LABEL_KEYWORDS):
+            ai_prob += prob
+            matched_ai = True
+        elif any(kw in label for kw in _REAL_LABEL_KEYWORDS):
+            real_prob += prob
+            matched_real = True
+
+    if matched_ai:
+        return max(0.0, min(1.0, ai_prob))
+    if matched_real:
+        return max(0.0, min(1.0, 1.0 - real_prob))
+    return max(0.0, min(1.0, probs[0] if probs else 0.5))
+
+
 class AIForgeryAndPeopleService:
-    """Coordinates AI forgery detection, person detection, and age estimation."""
+    """Coordinates 2-model AI forgery detection, YOLOv8n person detection, and age estimation."""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self._settings = settings or get_settings()
         self._manager = AIModelManager.get_instance(self._settings)
+        self._forensic_signals = ForensicSignalService()
 
-    def _estimate_spectral_ai_scores(self, rgb_array: np.ndarray, has_ai_tags: bool) -> tuple[float, float]:
-        """Lightweight OpenCV high-frequency & noise-residual estimator (0 VRAM, <15 MB RAM)."""
-        gray = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2GRAY).astype(np.float32)
-        resized = cv2.resize(gray, (256, 256), interpolation=cv2.INTER_AREA)
+    def _try_hf_ai_detector(self, loaded: LoadedImage) -> float | None:
+        """Run pretrained Hugging Face AI image detector (Organika/sdxl-detector) under Singleton."""
+        if self._settings.lightweight_mode:
+            return None
+        try:
+            import torch
+            from transformers import AutoImageProcessor, AutoModelForImageClassification
+        except ImportError:
+            return None
 
-        # High-pass noise variance (SRM-inspired residual)
-        blurred = cv2.GaussianBlur(resized, (5, 5), 0)
-        residual = resized - blurred
-        noise_std = float(np.std(residual))
+        model_id = self._settings.ai_detector_model_id
 
-        # Laplacian sharpness smoothness metric (AI images often show overly smooth micro-texture)
-        lap_var = float(cv2.Laplacian(resized, cv2.CV_32F).var())
+        def _load_bundle() -> tuple[Any, Any]:
+            processor = AutoImageProcessor.from_pretrained(model_id)
+            model = AutoModelForImageClassification.from_pretrained(model_id)
+            model.eval()
+            if self._manager.device == "cuda":
+                model.to("cuda")
+            return processor, model
 
-        # Normalize smoothly to [3.0, 42.0] unless metadata AI tags confirm synthetic origin
-        smoothness_signal = max(0.0, min(1.0, (18.0 - noise_std) / 18.0))
-        texture_signal = max(0.0, min(1.0, (450.0 - min(lap_var, 450.0)) / 450.0))
+        try:
+            processor, model = self._manager.get_or_load(f"hf_ai:{model_id}", _load_bundle)
+            with self._manager.inference_context():
+                inputs = processor(images=loaded.pil_image, return_tensors="pt")
+                if self._manager.device == "cuda":
+                    inputs = {k: v.to("cuda") for k, v in inputs.items()}
+                logits = model(**inputs).logits
+                probs = torch.softmax(logits, dim=-1)[0].detach().cpu().tolist()
+            ai_prob = _extract_ai_probability_from_logits(probs, model.config.id2label)
+            return round(ai_prob * 100.0, 1)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("HF AI detector (%s) unavailable, falling back to FFT/DCT: %s", model_id, exc)
+            return None
 
-        xception_pct = round(min(96.0, 4.5 + smoothness_signal * 24.0 + texture_signal * 14.0), 1)
-        cnn_pct = round(min(96.0, 5.2 + smoothness_signal * 20.0 + texture_signal * 18.0), 1)
+    def detect_ai_forgery(
+        self,
+        loaded: LoadedImage,
+        has_ai_tags: bool,
+        has_exif: bool = False,
+    ) -> AIForgeryOutput:
+        """Run two independent AI detection branches and fuse via calibrated ensemble."""
+        # Independent Frequency-Domain (FFT + DCT) and Spatial Forensics (ELA + SRM + Texture)
+        spectral = self._forensic_signals.analyze_frequency_spectrum(loaded.rgb_array)
+        spatial = self._forensic_signals.analyze_spatial_forensics(loaded.rgb_array)
 
+        # Model 1: Pretrained HF Vision Detector (preferred) or independent FFT/DCT spectral detector
+        hf_score = self._try_hf_ai_detector(loaded)
+        hf_active = hf_score is not None
+        model1_pct = hf_score if hf_score is not None else spectral.combined_spectral_pct
+
+        # Model 2: Independent Spatial Forensic Signal Engine (ELA + SRM + Chromatic + Texture)
+        model2_pct = spatial.combined_forensic_pct
+
+        # Boost both models only when explicit AI generator tags exist in metadata
         if has_ai_tags:
-            xception_pct = round(min(97.5, max(xception_pct, 74.5)), 1)
-            cnn_pct = round(min(96.0, max(cnn_pct, 69.0)), 1)
+            model1_pct = round(max(model1_pct, 84.0), 1)
+            model2_pct = round(max(model2_pct, 76.0), 1)
 
-        return xception_pct, cnn_pct
+        if hf_active:
+            # Pretrained deep model carries primary weight; spatial forensics corroborates
+            ensemble_pct = round(min(99.0, 0.72 * model1_pct + 0.28 * model2_pct), 1)
+        else:
+            # Pure signal-forensic ensemble: frequency domain (Model 1) + spatial domain (Model 2)
+            base_ensemble = 0.50 * model1_pct + 0.50 * model2_pct
+            # Missing EXIF is neutral, not proof of authenticity; do not suppress borderline signals
+            ensemble_pct = round(min(98.0, base_ensemble), 1)
 
-    def detect_ai_forgery(self, loaded: LoadedImage, has_ai_tags: bool) -> AIForgeryOutput:
-        """Compute Xception & Custom CNN ensemble AI forgery probability."""
-        with self._manager.inference_context():
-            xception_pct, cnn_pct = self._estimate_spectral_ai_scores(loaded.rgb_array, has_ai_tags)
+        threshold = self._settings.ai_forgery_threshold_pct
+        strong_hf_hit = hf_active and model1_pct >= 70.0
+        is_ai = ensemble_pct >= threshold or strong_hf_hit or has_ai_tags
 
-        ensemble_pct = round((xception_pct * 0.55) + (cnn_pct * 0.45), 1)
-        is_ai = ensemble_pct >= self._settings.ai_forgery_threshold_pct
-        verdict = (
-            "AI Üretimi / Manipülasyon Şüphesi Yüksek"
-            if is_ai
-            else "Doğal / AI Üretimi Değil"
-        )
+        if is_ai:
+            verdict = "AI Üretimi / Sentetik Görsel Şüphesi Yüksek"
+        elif ensemble_pct >= threshold - 10.0 and not has_exif:
+            verdict = "Belirsiz — Orta Düzey Sentetik Sinyal (İnceleme Önerilir)"
+        else:
+            verdict = "Doğal Görüntü Karakteristiği (Düşük AI Riski)"
+
+        heatmap_data: dict[str, Any] = {
+            "engine_mode": "hf_pretrained_plus_forensics" if hf_active else "fft_dct_plus_ela_srm",
+            "hf_model_id": self._settings.ai_detector_model_id if hf_active else None,
+            "model1_source": self._settings.ai_detector_model_id if hf_active else "fft_dct_spectrum",
+            "model2_source": "srm_ela_local_texture",
+            "signals": {
+                "fft_pct": spectral.fft_score_pct,
+                "dct_pct": spectral.dct_score_pct,
+                "high_freq_ratio": spectral.high_freq_ratio,
+                "srm_noise_pct": spatial.srm_noise_pct,
+                "ela_uniformity_pct": spatial.ela_uniformity_pct,
+                "texture_inconsistency_pct": spatial.texture_inconsistency_pct,
+                "chromatic_noise_pct": spatial.chromatic_noise_pct,
+            },
+        }
 
         return AIForgeryOutput(
             is_ai_generated=is_ai,
-            xception_fake_pct=xception_pct,
-            custom_cnn_fake_pct=cnn_pct,
+            xception_fake_pct=model1_pct,
+            custom_cnn_fake_pct=model2_pct,
             ensemble_pct=ensemble_pct,
             verdict=verdict,
-            heatmap_data={"mode": "lightweight_spectral" if self._settings.lightweight_mode else "hybrid"},
+            heatmap_data=heatmap_data,
         )
 
     def _get_haar_face_cascade(self) -> cv2.CascadeClassifier:

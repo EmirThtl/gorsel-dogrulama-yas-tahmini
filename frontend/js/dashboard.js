@@ -121,12 +121,19 @@
     dom.resTag.textContent = `${record.width} × ${record.height} px`;
     dom.linkDetail.href = `details.html?id=${encodeURIComponent(record.id)}`;
 
+    const hasExif = Boolean(record.metadata.hasExif);
     dom.verdictBox.className = `verdict-banner verdict-banner--${record.verified ? "safe" : "warn"}`;
     dom.verdictIcon.textContent = record.verified ? "check_circle" : "warning";
-    dom.verdictTitle.textContent = record.verified ? "GÖRSEL DOĞRULANDI" : "ŞÜPHELİ BULGU TESPİT EDİLDİ";
-    dom.verdictSub.textContent = record.verified
-      ? `Güven Skoru: %${record.trustScore.toFixed(1)} - Herhangi bir manipülasyon veya AI izi bulunmadı`
-      : `Güven Skoru: %${record.trustScore.toFixed(1)} - Manipülasyon veya yapay zeka üretim izleri saptandı`;
+    if (!record.verified) {
+      dom.verdictTitle.textContent = "AI / MANİPÜLASYON ŞÜPHESİ";
+      dom.verdictSub.textContent = `Güven Skoru: %${record.trustScore.toFixed(1)} - Yapay zeka üretimi veya manipülasyon izleri saptandı`;
+    } else if (hasExif) {
+      dom.verdictTitle.textContent = "GÖRSEL DOĞRULANDI";
+      dom.verdictSub.textContent = `Güven Skoru: %${record.trustScore.toFixed(1)} - Kamera EXIF mevcut, manipülasyon veya AI izi bulunmadı`;
+    } else {
+      dom.verdictTitle.textContent = "DÜŞÜK RİSK (METADATA EKSİK)";
+      dom.verdictSub.textContent = `Güven Skoru: %${record.trustScore.toFixed(1)} - Belirgin AI izi yok ancak EXIF/C2PA bulunmadığından nötr değerlendirildi`;
+    }
 
     dom.classicPill.textContent = record.classic.isForged ? "Şüpheli" : "Temiz";
     dom.classicPill.className = `status-badge status-badge--${record.classic.isForged ? "warn" : "safe"}`;
@@ -142,10 +149,18 @@
     setMiniRing(dom.xceptionArc, record.ai.xceptionFakePct);
     setMiniRing(dom.cnnArc, record.ai.cnnFakePct);
 
-    dom.metaPill.textContent = record.metadata.hasAiTag ? "AI Etiketi" : "Doğrulandı";
-    dom.metaPill.className = `status-badge status-badge--${record.metadata.hasAiTag ? "warn" : "safe"}`;
-    dom.metaExif.textContent = record.metadata.hasExif ? `Bulundu (${record.metadata.camera})` : "Bulunmadı";
-    dom.metaAiTag.textContent = record.metadata.hasAiTag ? "Tespit Edildi" : "Bulunmadı";
+    if (record.metadata.hasAiTag) {
+      dom.metaPill.textContent = "AI Etiketi";
+      dom.metaPill.className = "status-badge status-badge--danger";
+    } else if (hasExif) {
+      dom.metaPill.textContent = "EXIF Doğrulandı";
+      dom.metaPill.className = "status-badge status-badge--safe";
+    } else {
+      dom.metaPill.textContent = "Belirsiz / Eksik";
+      dom.metaPill.className = "status-badge status-badge--neutral";
+    }
+    dom.metaExif.textContent = hasExif ? `Bulundu (${record.metadata.camera})` : "Bulunmadı (Nötr)";
+    dom.metaAiTag.textContent = record.metadata.hasAiTag ? "Tespit Edildi" : "Bulunmadı (Kanıt Yok)";
 
     dom.peopleTotal.textContent = `${record.persons.length} Kişi`;
     dom.peopleLines.replaceChildren();

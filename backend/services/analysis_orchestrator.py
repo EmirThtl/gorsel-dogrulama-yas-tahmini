@@ -168,23 +168,49 @@ class AnalysisOrchestrator:
         loaded = self._loader.load(filename, raw_bytes)
         meta = self._metadata.scan(loaded)
         classic = self._classic.analyze(loaded)
-        ai = self._ai_people.detect_ai_forgery(loaded, has_ai_tags=meta.has_ai_tags)
+        ai = self._ai_people.detect_ai_forgery(
+            loaded,
+            has_ai_tags=meta.has_ai_tags,
+            has_exif=meta.has_exif,
+        )
         people = self._ai_people.detect_people_and_ages(loaded, min_confidence_pct=min_confidence_pct)
 
         elapsed_ms = int(round((time.perf_counter() - started) * 1000))
 
-        # Compute overall authenticity trust score
-        penalty = (classic.copy_move_pct * 0.35) + (ai.ensemble_pct * 0.55) + (25.0 if meta.has_ai_tags else 0.0)
-        trust_score = round(max(5.0, min(99.5, 100.0 - penalty)), 1)
-        is_verified = (not classic.is_forged) and (not ai.is_ai_generated) and (not meta.has_ai_tags)
+        # Calibrated trust score: missing EXIF is treated as neutral/unverified (never boosts authenticity)
+        ai_penalty = ai.ensemble_pct * 0.85
+        classic_penalty = classic.copy_move_pct * 0.45
+        tag_penalty = 30.0 if meta.has_ai_tags else 0.0
+        missing_provenance_penalty = 10.0 if (not meta.has_exif and not meta.has_ai_tags) else 0.0
 
-        forensic_summary = (
-            "Görsel klasik görüntü işleme, metadata ve derin öğrenme modelleri ile taranmıştır. "
-            "Yapay zeka izi, copy-move sahteciliği veya meta manipülasyonu bulunmamıştır."
-            if is_verified
-            else "DİKKAT: Klasik copy-move analizi, yapay zeka modelleri veya dosya metadata taramasında "
-            "manipülasyon / sentetik üretim şüphesi saptandı."
+        raw_trust = 100.0 - ai_penalty - classic_penalty - tag_penalty - missing_provenance_penalty
+        # Without EXIF/camera provenance, cap maximum authenticity certainty at 78%
+        max_cap = 99.0 if meta.has_exif else 78.0
+        trust_score = round(max(2.0, min(max_cap, raw_trust)), 1)
+
+        borderline_without_exif = (not meta.has_exif) and (ai.ensemble_pct >= self._settings.ai_forgery_threshold_pct - 10.0)
+        is_verified = (
+            (not classic.is_forged)
+            and (not ai.is_ai_generated)
+            and (not meta.has_ai_tags)
+            and (not borderline_without_exif)
         )
+
+        if is_verified and meta.has_exif:
+            forensic_summary = (
+                "Görsel klasik görüntü işleme (ORB/AKAZE), metadata (EXIF) ve yapay zeka modelleri ile taranmıştır. "
+                "Kamera metadata izi mevcut olup manipülasyon veya AI üretim bulgusuna rastlanmamıştır."
+            )
+        elif is_verified:
+            forensic_summary = (
+                "Klasik ve AI analizlerinde belirgin sahtecilik tespit edilmedi; ancak dosyada EXIF/C2PA kamera "
+                "bilgisi bulunmadığından kesin kaynak doğrulaması nötr olarak değerlendirildi."
+            )
+        else:
+            forensic_summary = (
+                "DİKKAT: Yapay zeka tespit modelleri, frekans/ELA analizi, klasik copy-move taraması veya "
+                "metadata incelemesinde yüksek sentetik üretim / manipülasyon şüphesi saptandı."
+            )
 
         report_code = self._generate_report_code()
         owner_folder = str(user_id) if user_id is not None else "public"

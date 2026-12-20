@@ -49,12 +49,13 @@ class Settings(BaseSettings):
     max_upload_mb: int = Field(default=15, ge=1, le=50)
     classic_forgery_max_side: int = Field(default=1024, ge=320, le=2048)
     classic_forgery_threshold_pct: float = Field(default=15.0, ge=1.0, le=90.0)
-    ai_forgery_threshold_pct: float = Field(default=50.0, ge=10.0, le=95.0)
+    ai_forgery_threshold_pct: float = Field(default=45.0, ge=10.0, le=95.0)
     person_confidence_threshold: float = Field(default=0.35, ge=0.1, le=0.95)
 
-    # Model Files
+    # Model Files & Pretrained Hugging Face Identifiers (CPU-friendly on 4 GB RAM VDS)
     weights_dir: str = Field(default="weights")
     yolo_model_name: str = Field(default="yolov8n.pt")
+    ai_detector_model_id: str = Field(default="Organika/sdxl-detector")
     xception_model_id: str = Field(default="xception")
     age_model_id: str = Field(default="nateraw/vit-age-classifier")
 
