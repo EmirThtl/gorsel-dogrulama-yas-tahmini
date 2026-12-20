@@ -1,18 +1,22 @@
-"""User Stories 3, 5 & 6: AI Forgery Ensemble, Person Detection (YOLOv8n), and Age Estimation.
+"""User Stories 3, 5 & 6: Dual-Model AI Forgery Ensemble, YOLOv8n Person Detection, and ViT Age Estimation.
 
-Two-Model AI Forgery Architecture (CPU-friendly for 4 GB RAM VDS & CUDA FP16 for RTX 3050):
-1. Model 1 (Primary Deep Vision Detector):
-   - Pretrained Hugging Face Vision Transformer / Swin AI detector (`Organika/sdxl-detector`)
-     loaded once via Singleton AIModelManager.
-   - Independent fallback when transformers/torch are unavailable: 2D FFT radial spectrum &
-     8x8 DCT AC-energy frequency analyzer.
-2. Model 2 (Forensic CNN / Spatial Signal Analyzer):
-   - Independent SRM multi-kernel noise residual, Error Level Analysis (ELA) spatial uniformity,
-     cross-channel Bayer noise correlation, and local patch texture inconsistency analyzer.
+Architecture (CPU-friendly for 4 GB RAM VDS & CUDA FP16 for RTX 3050):
+1. AI Model 1 (Primary Modern Deep Detector):
+   - Pretrained SigLIP AI-vs-Human classifier (`Ateeqq/ai-vs-human-image-detector`) loaded once
+     via Singleton AIModelManager. Independent fallback: 2D FFT + DCT spectral analyzer.
+2. AI Model 2 (Secondary Deep + Spatial Forensic Engine):
+   - Pretrained Swin AI detector (`Organika/sdxl-detector`) combined with independent SRM
+     multi-kernel noise residual, ELA uniformity, and local patch texture forensics.
+   - Anti-false-positive consensus damping prevents a lone Swin spike from overriding a real
+     smartphone HDR photo when SigLIP + SRM/texture forensics confirm genuine camera capture.
+3. Age Estimation:
+   - Pretrained FairFace Vision Transformer (`nateraw/vit-age-classifier`) with 30% face-margin
+     padding and probability-weighted expected age across all 9 age buckets.
 """
 
 from dataclasses import dataclass
 import logging
+import re
 from typing import Any
 
 import cv2
@@ -36,7 +40,20 @@ _AI_LABEL_KEYWORDS: tuple[str, ...] = (
     "sdxl",
     "diffusion",
 )
-_REAL_LABEL_KEYWORDS: tuple[str, ...] = ("human", "real", "natural", "authentic", "camera")
+_REAL_LABEL_KEYWORDS: tuple[str, ...] = ("human", "hum", "real", "natural", "authentic", "camera")
+
+_FAIRFACE_BUCKET_MIDPOINTS: tuple[tuple[str, float], ...] = (
+    ("0-2", 1.5),
+    ("3-9", 6.0),
+    ("10-19", 16.0),
+    ("20-29", 24.5),
+    ("30-39", 34.5),
+    ("40-49", 44.5),
+    ("50-59", 54.5),
+    ("60-69", 64.5),
+    ("more than 70", 75.0),
+    ("70+", 75.0),
+)
 
 
 @dataclass(frozen=True)
@@ -99,11 +116,12 @@ def _extract_ai_probability_from_logits(probs: list[float], id2label: dict[int, 
     matched_real = False
 
     for idx, prob in enumerate(probs):
-        label = str(id2label.get(idx, id2label.get(str(idx), ""))).lower()
-        if any(kw in label for kw in _AI_LABEL_KEYWORDS):
+        label = str(id2label.get(idx, id2label.get(str(idx), ""))).strip().lower()
+        tokens = set(re.split(r"[^a-z0-9]+", label))
+        if label in _AI_LABEL_KEYWORDS or any(kw in tokens or kw in label for kw in _AI_LABEL_KEYWORDS):
             ai_prob += prob
             matched_ai = True
-        elif any(kw in label for kw in _REAL_LABEL_KEYWORDS):
+        elif label in _REAL_LABEL_KEYWORDS or any(kw in tokens or kw in label for kw in _REAL_LABEL_KEYWORDS):
             real_prob += prob
             matched_real = True
 
@@ -112,6 +130,30 @@ def _extract_ai_probability_from_logits(probs: list[float], id2label: dict[int, 
     if matched_real:
         return max(0.0, min(1.0, 1.0 - real_prob))
     return max(0.0, min(1.0, probs[0] if probs else 0.5))
+
+
+def _expected_age_from_fairface_logits(probs: list[float], id2label: dict[int, str]) -> float:
+    """Compute continuous expected age from nateraw/vit-age-classifier FairFace bucket probabilities."""
+    exact_map = dict(_FAIRFACE_BUCKET_MIDPOINTS)
+    weighted_sum = 0.0
+    total_prob = 0.0
+
+    for idx, prob in enumerate(probs):
+        label = str(id2label.get(idx, id2label.get(str(idx), ""))).strip().lower()
+        midpoint = exact_map.get(label)
+        if midpoint is None:
+            nums = [int(n) for n in re.findall(r"\d+", label)]
+            if len(nums) >= 2:
+                midpoint = (nums[0] + nums[1]) / 2.0
+            elif len(nums) == 1:
+                midpoint = float(nums[0]) + 5.0
+            else:
+                midpoint = 28.0
+        weighted_sum += prob * midpoint
+        total_prob += prob
+
+    expected = weighted_sum / total_prob if total_prob > 0 else 28.0
+    return round(max(1.0, min(85.0, expected)), 1)
 
 
 def _clamp_square_crop(
@@ -126,34 +168,56 @@ def _clamp_square_crop(
     return pil_image.crop((left, top, left + safe_side, top + safe_side))
 
 
+def _crop_padded_face_pil(
+    rgb_array: np.ndarray, bx1: int, by1: int, bx2: int, by2: int, pad_ratio: float = 0.30
+) -> Image.Image:
+    """Extract a padded RGB face crop preserving forehead, chin, and hair for FairFace ViT."""
+    h, w = rgb_array.shape[:2]
+    fw = max(1, bx2 - bx1)
+    fh = max(1, by2 - by1)
+    pad_x = int(round(fw * pad_ratio))
+    pad_y_top = int(round(fh * (pad_ratio + 0.08)))
+    pad_y_bot = int(round(fh * pad_ratio))
+    x1 = max(0, bx1 - pad_x)
+    y1 = max(0, by1 - pad_y_top)
+    x2 = min(w, bx2 + pad_x)
+    y2 = min(h, by2 + pad_y_bot)
+    return Image.fromarray(rgb_array[y1:y2, x1:x2], mode="RGB")
+
+
 def _build_hf_inspection_views(
     pil_image: Image.Image,
     rgb_array: np.ndarray,
     face_cascade: cv2.CascadeClassifier | None = None,
 ) -> list[tuple[str, Image.Image]]:
-    """Build full + native-detail portrait crops so downscaling does not erase WhatsApp AI traces."""
+    """Build full + smart portrait/scene crops without zooming into tiny crowd faces."""
     views: list[tuple[str, Image.Image]] = [("full", pil_image)]
     w, h = pil_image.size
     min_side = min(w, h)
     if min_side < 384:
         return views
 
-    focus_x, focus_y = w * 0.5, h * 0.42
-    portrait_side = int(min_side * 0.62)
+    focus_x, focus_y = w * 0.5, h * 0.44
+    portrait_side = int(min_side * 0.65)
     portrait_name = "upper_center"
+    is_portrait_subject = False
 
     if face_cascade is not None and not face_cascade.empty():
         gray = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2GRAY)
         faces = face_cascade.detectMultiScale(gray, scaleFactor=1.12, minNeighbors=4, minSize=(48, 48))
-        if len(faces) > 0:
+        if 1 <= len(faces) <= 2:
             fx, fy, fw, fh = max(faces, key=lambda f: f[2] * f[3])
-            focus_x = fx + fw * 0.5
-            focus_y = fy + fh * 0.5
-            portrait_side = max(256, int(max(fw, fh) * 1.75))
-            portrait_name = "face_portrait"
+            # Only zoom into a face crop when the face is a dominant portrait subject (>=14% width)
+            if fw >= w * 0.14:
+                focus_x = fx + fw * 0.5
+                focus_y = fy + fh * 0.5
+                portrait_side = max(256, int(max(fw, fh) * 1.75))
+                portrait_name = "face_portrait"
+                is_portrait_subject = True
 
     views.append((portrait_name, _clamp_square_crop(pil_image, focus_x, focus_y, portrait_side)))
-    if min_side >= 720:
+    # Add 1:1 native detail crop for portraits or standard-res images (avoids tiny 1% wall patches on 19MP photos)
+    if min_side >= 720 and (is_portrait_subject or min_side <= 2200):
         views.append(("native_detail", _clamp_square_crop(pil_image, focus_x, focus_y, 384)))
     return views
 
@@ -168,75 +232,111 @@ def _fuse_hf_view_scores(view_scores: dict[str, float]) -> float:
     crop_max = max(crop_scores)
     crop_mean = sum(crop_scores) / len(crop_scores)
     if full_pct >= 12.0:
-        # Full frame already carries non-trivial AI evidence (typical of WhatsApp-compressed AI)
         fused = max(full_pct, 0.85 * crop_max + 0.15 * full_pct)
     else:
-        # Full frame looks cleanly natural; require strong multi-crop consensus to move score
         fused = max(full_pct, 0.50 * crop_mean + 0.50 * full_pct)
     return round(max(0.0, min(100.0, fused)), 1)
 
 
 def _fuse_ensemble_decision(
     *,
-    model1_pct: float,
-    model2_pct: float,
+    primary_pct: float,
+    secondary_pct: float | None,
+    spatial_pct: float,
+    srm_noise_pct: float,
+    texture_inconsistency_pct: float,
     chromatic_noise_pct: float,
-    hf_active: bool,
+    primary_is_hf: bool,
+    secondary_is_hf: bool,
     has_ai_tags: bool,
     has_exif: bool,
     threshold: float,
-) -> tuple[float, bool, bool, str]:
-    """Combine deep model + spatial forensics with WhatsApp/social-media compression corroboration."""
-    if hf_active:
-        ensemble_pct = round(min(99.0, 0.72 * model1_pct + 0.28 * model2_pct), 1)
+) -> tuple[float, bool, bool, bool, str]:
+    """Combine dual deep detectors + physical forensics with anti-false-positive consensus."""
+    disagreement_damped = False
+    compression_corroborated = False
+
+    if primary_is_hf and secondary_is_hf and secondary_pct is not None:
+        base_ensemble = 0.52 * primary_pct + 0.28 * secondary_pct + 0.20 * spatial_pct
+        # Real-camera protection: if modern SigLIP says REAL (<28%) AND physical sensor noise (SRM)
+        # + local texture both confirm real camera capture (<=28%), damp a lone Swin false positive.
+        if primary_pct < 28.0 and srm_noise_pct <= 28.0 and texture_inconsistency_pct <= 28.0:
+            disagreement_damped = True
+            ensemble_pct = round(min(base_ensemble, 31.0), 1)
+        else:
+            ensemble_pct = round(min(99.0, base_ensemble), 1)
+
+        if not disagreement_damped and not has_exif:
+            compression_corroborated = (
+                max(primary_pct, secondary_pct) >= 22.0
+                and min(primary_pct, secondary_pct) >= 15.0
+                and (spatial_pct >= 48.0 or chromatic_noise_pct >= 75.0)
+            )
+            if compression_corroborated:
+                ensemble_pct = round(min(96.0, max(ensemble_pct + 15.0, threshold + 7.0)), 1)
+
+        strong_consensus = (
+            (primary_pct >= 65.0 and secondary_pct >= 45.0)
+            or (primary_pct >= 85.0 and (srm_noise_pct > 25.0 or secondary_pct >= 35.0))
+        )
+        is_ai = (
+            (not disagreement_damped and (ensemble_pct >= threshold or strong_consensus or compression_corroborated))
+            or has_ai_tags
+        )
+    elif primary_is_hf or (secondary_is_hf and secondary_pct is not None):
+        hf_pct = primary_pct if primary_is_hf else float(secondary_pct or 0.0)
+        ensemble_pct = round(min(99.0, 0.72 * hf_pct + 0.28 * spatial_pct), 1)
+        compression_corroborated = (
+            (not has_exif)
+            and (hf_pct >= 18.0)
+            and (spatial_pct >= 50.0 or (chromatic_noise_pct >= 75.0 and srm_noise_pct >= 25.0))
+        )
+        if compression_corroborated:
+            ensemble_pct = round(min(96.0, max(ensemble_pct + 16.0, threshold + 7.0)), 1)
+        strong_consensus = hf_pct >= 70.0 and not (srm_noise_pct <= 10.0 and texture_inconsistency_pct <= 10.0 and has_exif)
+        is_ai = ensemble_pct >= threshold or strong_consensus or compression_corroborated or has_ai_tags
     else:
-        ensemble_pct = round(min(98.0, 0.50 * model1_pct + 0.50 * model2_pct), 1)
+        ensemble_pct = round(min(98.0, 0.50 * primary_pct + 0.50 * spatial_pct), 1)
+        strong_consensus = False
+        is_ai = ensemble_pct >= threshold or has_ai_tags
 
-    # Recompression (WhatsApp/Instagram) strips EXIF and dampens Swin logits from ~95% to ~20-40%,
-    # while cross-channel VAE chromatic coupling (>=75%) and spatial forensics (>=50%) remain high.
-    compression_corroborated = (
-        hf_active
-        and (not has_exif)
-        and (model1_pct >= 18.0)
-        and (model2_pct >= 50.0 or chromatic_noise_pct >= 75.0)
-    )
-    if compression_corroborated:
-        ensemble_pct = round(min(96.0, max(ensemble_pct + 18.0, threshold + 7.0)), 1)
+    if has_ai_tags:
+        ensemble_pct = round(max(ensemble_pct, 84.0), 1)
+        is_ai = True
 
-    strong_hf_hit = hf_active and model1_pct >= 70.0
-    is_ai = ensemble_pct >= threshold or strong_hf_hit or compression_corroborated or has_ai_tags
-
-    if compression_corroborated and not strong_hf_hit and not has_ai_tags:
+    if compression_corroborated and not strong_consensus and not has_ai_tags:
         verdict = "AI Üretimi / Sıkıştırılmış Sentetik Görsel Şüphesi (Yeniden Sıkıştırma Etkisi)"
     elif is_ai:
         verdict = "AI Üretimi / Sentetik Görsel Şüphesi Yüksek"
+    elif disagreement_damped:
+        verdict = "Doğal Kamera Görüntüsü (Birincil Model + Sensör Gürültüsü Doğruladı)"
     elif ensemble_pct >= threshold - 10.0 and not has_exif:
         verdict = "Belirsiz — Orta Düzey Sentetik Sinyal (İnceleme Önerilir)"
     else:
         verdict = "Doğal Görüntü Karakteristiği (Düşük AI Riski)"
 
-    return ensemble_pct, is_ai, compression_corroborated, verdict
+    return ensemble_pct, is_ai, compression_corroborated, disagreement_damped, verdict
 
 
 class AIForgeryAndPeopleService:
-    """Coordinates 2-model AI forgery detection, YOLOv8n person detection, and age estimation."""
+    """Coordinates dual-model AI forgery detection, YOLOv8n person detection, and ViT age estimation."""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self._settings = settings or get_settings()
         self._manager = AIModelManager.get_instance(self._settings)
         self._forensic_signals = ForensicSignalService()
 
-    def _try_hf_ai_detector(self, loaded: LoadedImage) -> tuple[float, dict[str, float]] | None:
-        """Run pretrained HF AI detector across full + native portrait crops (0 extra RAM)."""
-        if self._settings.lightweight_mode:
+    def _run_hf_ai_model(
+        self, model_id: str, views: list[tuple[str, Image.Image]]
+    ) -> tuple[float, dict[str, float]] | None:
+        """Run a Hugging Face binary AI detector across multi-views under Singleton."""
+        if self._settings.lightweight_mode or not model_id.strip():
             return None
         try:
             import torch
             from transformers import AutoImageProcessor, AutoModelForImageClassification
         except ImportError:
             return None
-
-        model_id = self._settings.ai_detector_model_id
 
         def _load_bundle() -> tuple[Any, Any]:
             processor = AutoImageProcessor.from_pretrained(model_id)
@@ -248,11 +348,6 @@ class AIForgeryAndPeopleService:
 
         try:
             processor, model = self._manager.get_or_load(f"hf_ai:{model_id}", _load_bundle)
-            views = _build_hf_inspection_views(
-                loaded.pil_image,
-                loaded.rgb_array,
-                self._get_haar_face_cascade(),
-            )
             view_scores: dict[str, float] = {}
             with self._manager.inference_context():
                 for view_name, view_img in views:
@@ -268,7 +363,7 @@ class AIForgeryAndPeopleService:
             view_scores["fused"] = fused_pct
             return fused_pct, view_scores
         except Exception as exc:  # noqa: BLE001
-            logger.warning("HF AI detector (%s) unavailable, falling back to FFT/DCT: %s", model_id, exc)
+            logger.warning("HF AI detector (%s) unavailable: %s", model_id, exc)
             return None
 
     def detect_ai_forgery(
@@ -277,42 +372,71 @@ class AIForgeryAndPeopleService:
         has_ai_tags: bool,
         has_exif: bool = False,
     ) -> AIForgeryOutput:
-        """Run two independent AI detection branches and fuse via calibrated ensemble."""
-        # Independent Frequency-Domain (FFT + DCT) and Spatial Forensics (ELA + SRM + Texture)
+        """Run dual deep AI detectors + frequency/spatial forensics and fuse via consensus."""
         spectral = self._forensic_signals.analyze_frequency_spectrum(loaded.rgb_array)
         spatial = self._forensic_signals.analyze_spatial_forensics(loaded.rgb_array)
 
-        # Model 1: Pretrained HF Vision Detector (multi-view) or independent FFT/DCT spectral detector
-        hf_result = self._try_hf_ai_detector(loaded)
-        hf_active = hf_result is not None
-        hf_views = hf_result[1] if hf_result is not None else {}
-        model1_pct = hf_result[0] if hf_result is not None else spectral.combined_spectral_pct
+        views = _build_hf_inspection_views(
+            loaded.pil_image,
+            loaded.rgb_array,
+            self._get_haar_face_cascade(),
+        )
 
-        # Model 2: Independent Spatial Forensic Signal Engine (ELA + SRM + Chromatic + Texture)
-        model2_pct = spatial.combined_forensic_pct
+        primary_res = self._run_hf_ai_model(self._settings.ai_detector_model_id, views)
+        secondary_res = self._run_hf_ai_model(self._settings.ai_secondary_model_id, views)
 
-        # Boost both models only when explicit AI generator tags exist in metadata
+        primary_is_hf = primary_res is not None
+        secondary_is_hf = secondary_res is not None
+
+        primary_pct = primary_res[0] if primary_res is not None else spectral.combined_spectral_pct
+        secondary_raw_pct = secondary_res[0] if secondary_res is not None else None
+
+        # Model 1 card score: SigLIP modern AI detector (or FFT/DCT fallback)
+        model1_display = primary_pct
+        # Model 2 card score: Swin detector fused with SRM/ELA/Texture forensics (or pure spatial forensics)
+        model2_display = (
+            round(0.60 * secondary_raw_pct + 0.40 * spatial.combined_forensic_pct, 1)
+            if secondary_raw_pct is not None
+            else spatial.combined_forensic_pct
+        )
+
         if has_ai_tags:
-            model1_pct = round(max(model1_pct, 84.0), 1)
-            model2_pct = round(max(model2_pct, 76.0), 1)
+            model1_display = round(max(model1_display, 84.0), 1)
+            model2_display = round(max(model2_display, 76.0), 1)
 
-        ensemble_pct, is_ai, compression_corroborated, verdict = _fuse_ensemble_decision(
-            model1_pct=model1_pct,
-            model2_pct=model2_pct,
+        ensemble_pct, is_ai, compression_corroborated, disagreement_damped, verdict = _fuse_ensemble_decision(
+            primary_pct=primary_pct,
+            secondary_pct=secondary_raw_pct,
+            spatial_pct=spatial.combined_forensic_pct,
+            srm_noise_pct=spatial.srm_noise_pct,
+            texture_inconsistency_pct=spatial.texture_inconsistency_pct,
             chromatic_noise_pct=spatial.chromatic_noise_pct,
-            hf_active=hf_active,
+            primary_is_hf=primary_is_hf,
+            secondary_is_hf=secondary_is_hf,
             has_ai_tags=has_ai_tags,
             has_exif=has_exif,
             threshold=self._settings.ai_forgery_threshold_pct,
         )
 
+        if primary_is_hf and secondary_is_hf:
+            engine_mode = "dual_hf_siglip_swin_plus_forensics"
+        elif primary_is_hf or secondary_is_hf:
+            engine_mode = "single_hf_plus_forensics"
+        else:
+            engine_mode = "fft_dct_plus_ela_srm"
+
         heatmap_data: dict[str, Any] = {
-            "engine_mode": "hf_pretrained_plus_forensics" if hf_active else "fft_dct_plus_ela_srm",
-            "hf_model_id": self._settings.ai_detector_model_id if hf_active else None,
-            "model1_source": self._settings.ai_detector_model_id if hf_active else "fft_dct_spectrum",
-            "model2_source": "srm_ela_local_texture",
-            "hf_views": hf_views,
+            "engine_mode": engine_mode,
+            "model1_source": self._settings.ai_detector_model_id if primary_is_hf else "fft_dct_spectrum",
+            "model2_source": (
+                f"{self._settings.ai_secondary_model_id}+srm_ela"
+                if secondary_is_hf
+                else "srm_ela_local_texture"
+            ),
+            "primary_views": primary_res[1] if primary_res is not None else {},
+            "secondary_views": secondary_res[1] if secondary_res is not None else {},
             "compression_corroborated": compression_corroborated,
+            "disagreement_damped": disagreement_damped,
             "signals": {
                 "fft_pct": spectral.fft_score_pct,
                 "dct_pct": spectral.dct_score_pct,
@@ -326,8 +450,8 @@ class AIForgeryAndPeopleService:
 
         return AIForgeryOutput(
             is_ai_generated=is_ai,
-            xception_fake_pct=model1_pct,
-            custom_cnn_fake_pct=model2_pct,
+            xception_fake_pct=model1_display,
+            custom_cnn_fake_pct=model2_display,
             ensemble_pct=ensemble_pct,
             verdict=verdict,
             heatmap_data=heatmap_data,
@@ -340,10 +464,17 @@ class AIForgeryAndPeopleService:
 
         return self._manager.get_or_load("opencv_haar_face", _loader)
 
+    def _get_haar_face_alt_cascade(self) -> cv2.CascadeClassifier:
+        def _loader() -> cv2.CascadeClassifier:
+            cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_alt2.xml"
+            return cv2.CascadeClassifier(cascade_path)
+
+        return self._manager.get_or_load("opencv_haar_face_alt2", _loader)
+
     def _try_yolo_person_boxes(
         self, rgb_array: np.ndarray, min_conf: float
     ) -> list[tuple[int, int, int, int, float]] | None:
-        """Run YOLOv8n when installed and lightweight_mode is disabled."""
+        """Run YOLOv8n with imgsz=960 for better group-photo person recall on CPU/GPU."""
         if self._settings.lightweight_mode:
             return None
         try:
@@ -362,6 +493,7 @@ class AIForgeryAndPeopleService:
                 source=rgb_array,
                 classes=[0],
                 conf=min_conf,
+                imgsz=960,
                 device=0 if self._manager.device == "cuda" else "cpu",
                 half=self._manager.fp16_enabled,
                 verbose=False,
@@ -373,11 +505,53 @@ class AIForgeryAndPeopleService:
                 coords = box.xyxy[0].tolist()
                 conf = float(box.conf[0])
                 boxes.append((int(coords[0]), int(coords[1]), int(coords[2]), int(coords[3]), conf))
+        # Sort left-to-right for natural Kişi #01..#N ordering
+        boxes.sort(key=lambda b: (b[0], b[1]))
         return boxes
+
+    def _try_hf_age_batch(self, face_crops: list[Image.Image]) -> list[float] | None:
+        """Predict accurate facial ages using pretrained FairFace ViT (nateraw/vit-age-classifier)."""
+        if self._settings.lightweight_mode or not face_crops:
+            return None
+        try:
+            import torch
+            from transformers import AutoImageProcessor, AutoModelForImageClassification
+        except ImportError:
+            return None
+
+        model_id = self._settings.age_model_id
+
+        def _load_age_bundle() -> tuple[Any, Any]:
+            processor = AutoImageProcessor.from_pretrained(model_id)
+            model = AutoModelForImageClassification.from_pretrained(model_id)
+            model.eval()
+            if self._manager.device == "cuda":
+                model.to("cuda")
+            return processor, model
+
+        try:
+            processor, model = self._manager.get_or_load(f"hf_age:{model_id}", _load_age_bundle)
+            predicted_ages: list[float] = []
+            # Process in small chunks of 6 faces to keep peak RAM tiny on 4 GB VDS
+            chunk_size = 6
+            with self._manager.inference_context():
+                for start in range(0, len(face_crops), chunk_size):
+                    chunk = face_crops[start : start + chunk_size]
+                    inputs = processor(images=chunk, return_tensors="pt")
+                    if self._manager.device == "cuda":
+                        inputs = {k: v.to("cuda") for k, v in inputs.items()}
+                    logits = model(**inputs).logits
+                    batch_probs = torch.softmax(logits, dim=-1).detach().cpu().tolist()
+                    for probs in batch_probs:
+                        predicted_ages.append(_expected_age_from_fairface_logits(probs, model.config.id2label))
+            return predicted_ages
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("HF age estimator (%s) unavailable, using lightweight fallback: %s", model_id, exc)
+            return None
 
     @staticmethod
     def _estimate_face_age_lightweight(face_crop: np.ndarray) -> float:
-        """Deterministic texture/contrast facial age estimator for low-RAM CPU fallback."""
+        """Deterministic texture/contrast facial age estimator for offline/unit-test fallback."""
         gray = cv2.cvtColor(face_crop, cv2.COLOR_RGB2GRAY)
         resized = cv2.resize(gray, (96, 96), interpolation=cv2.INTER_AREA)
         edges = cv2.Canny(resized, 60, 140)
@@ -385,77 +559,117 @@ class AIForgeryAndPeopleService:
         estimated = 20.0 + min(42.0, edge_density * 145.0)
         return round(estimated, 1)
 
+    def _find_face_in_roi(
+        self, roi_gray: np.ndarray, primary_cascade: cv2.CascadeClassifier, alt_cascade: cv2.CascadeClassifier
+    ) -> tuple[int, int, int, int] | None:
+        if roi_gray.size == 0:
+            return None
+        sub_faces = primary_cascade.detectMultiScale(
+            roi_gray, scaleFactor=1.10, minNeighbors=4, minSize=(20, 20)
+        )
+        if len(sub_faces) == 0 and not alt_cascade.empty():
+            sub_faces = alt_cascade.detectMultiScale(
+                roi_gray, scaleFactor=1.10, minNeighbors=3, minSize=(20, 20)
+            )
+        if len(sub_faces) == 0:
+            return None
+        fx, fy, fw, fh = max(sub_faces, key=lambda f: f[2] * f[3])
+        return int(fx), int(fy), int(fw), int(fh)
+
     def detect_people_and_ages(
         self, loaded: LoadedImage, min_confidence_pct: int | None = None
     ) -> PeopleAndAgeOutput:
-        """Detect people and estimate per-person ages with normalized bounding boxes."""
+        """Detect people (YOLOv8n) and estimate ages via FairFace ViT (or lightweight fallback)."""
         h, w = loaded.rgb_array.shape[:2]
         min_conf = (min_confidence_pct / 100.0) if min_confidence_pct else self._settings.person_confidence_threshold
 
         yolo_boxes = self._try_yolo_person_boxes(loaded.rgb_array, min_conf)
         cascade = self._get_haar_face_cascade()
+        alt_cascade = self._get_haar_face_alt_cascade()
         gray = cv2.cvtColor(loaded.rgb_array, cv2.COLOR_RGB2GRAY)
 
-        persons: list[DetectedPersonOutput] = []
-        faces_count = 0
+        # Stage 1: Collect normalized candidate slots and padded face PIL crops for batch ViT age estimation
+        candidates: list[dict[str, Any]] = []
+        face_pil_crops: list[Image.Image] = []
+        face_candidate_indices: list[int] = []
 
         if yolo_boxes is not None:
             for idx, (x1, y1, x2, y2, conf) in enumerate(yolo_boxes, start=1):
                 cx1, cy1 = max(0, x1), max(0, y1)
                 cx2, cy2 = min(w, x2), min(h, y2)
-                roi_gray = gray[cy1:cy2, cx1:cx2]
-                sub_faces = (
-                    cascade.detectMultiScale(roi_gray, scaleFactor=1.12, minNeighbors=4, minSize=(24, 24))
-                    if roi_gray.size > 0
-                    else ()
-                )
+                # Search the upper 52% of each person box to prevent false shirt/texture hits
+                head_y2 = min(cy2, cy1 + max(48, int((cy2 - cy1) * 0.52)))
+                roi_gray = gray[cy1:head_y2, cx1:cx2]
+                face_hit = self._find_face_in_roi(roi_gray, cascade, alt_cascade)
 
-                if len(sub_faces) > 0:
-                    fx, fy, fw, fh = max(sub_faces, key=lambda f: f[2] * f[3])
+                if face_hit is not None:
+                    fx, fy, fw, fh = face_hit
                     bx1, by1, bx2, by2 = cx1 + fx, cy1 + fy, cx1 + fx + fw, cy1 + fy + fh
-                    age = self._estimate_face_age_lightweight(loaded.rgb_array[by1:by2, bx1:bx2])
-                    faces_count += 1
                     face_found = True
+                    face_candidate_indices.append(len(candidates))
+                    face_pil_crops.append(_crop_padded_face_pil(loaded.rgb_array, bx1, by1, bx2, by2))
                 else:
                     bx1, by1, bx2, by2 = cx1, cy1, cx2, cy2
-                    age = None
                     face_found = False
 
-                persons.append(
-                    DetectedPersonOutput(
-                        index=idx,
-                        label=f"Kişi #{idx:02d}",
-                        age_group=_age_to_group(age),
-                        estimated_age=age,
-                        confidence=round(conf * 100.0, 1),
-                        face_detected=face_found,
-                        bbox_x1=round(max(0.0, min(1.0, bx1 / w)), 4),
-                        bbox_y1=round(max(0.0, min(1.0, by1 / h)), 4),
-                        bbox_x2=round(max(0.0, min(1.0, bx2 / w)), 4),
-                        bbox_y2=round(max(0.0, min(1.0, by2 / h)), 4),
-                    )
+                candidates.append(
+                    {
+                        "index": idx,
+                        "conf": round(conf * 100.0, 1),
+                        "face_found": face_found,
+                        "bbox_px": (bx1, by1, bx2, by2),
+                    }
                 )
         else:
             raw_faces = cascade.detectMultiScale(gray, scaleFactor=1.12, minNeighbors=5, minSize=(32, 32))
             sorted_faces = sorted(raw_faces, key=lambda f: f[0])
             for idx, (fx, fy, fw, fh) in enumerate(sorted_faces, start=1):
                 bx1, by1, bx2, by2 = int(fx), int(fy), int(fx + fw), int(fy + fh)
-                age = self._estimate_face_age_lightweight(loaded.rgb_array[by1:by2, bx1:bx2])
-                faces_count += 1
-                persons.append(
-                    DetectedPersonOutput(
-                        index=idx,
-                        label=f"Kişi #{idx:02d}",
-                        age_group=_age_to_group(age),
-                        estimated_age=age,
-                        confidence=91.5,
-                        face_detected=True,
-                        bbox_x1=round(max(0.0, min(1.0, bx1 / w)), 4),
-                        bbox_y1=round(max(0.0, min(1.0, by1 / h)), 4),
-                        bbox_x2=round(max(0.0, min(1.0, bx2 / w)), 4),
-                        bbox_y2=round(max(0.0, min(1.0, by2 / h)), 4),
-                    )
+                face_candidate_indices.append(len(candidates))
+                face_pil_crops.append(_crop_padded_face_pil(loaded.rgb_array, bx1, by1, bx2, by2))
+                candidates.append(
+                    {
+                        "index": idx,
+                        "conf": 91.5,
+                        "face_found": True,
+                        "bbox_px": (bx1, by1, bx2, by2),
+                    }
                 )
+
+        # Stage 2: Batch-predict ages with FairFace ViT; fall back cleanly per face if offline
+        hf_ages = self._try_hf_age_batch(face_pil_crops)
+        age_by_candidate: dict[int, float] = {}
+        for pos, cand_idx in enumerate(face_candidate_indices):
+            if hf_ages is not None and pos < len(hf_ages):
+                age_by_candidate[cand_idx] = hf_ages[pos]
+            else:
+                bx1, by1, bx2, by2 = candidates[cand_idx]["bbox_px"]
+                age_by_candidate[cand_idx] = self._estimate_face_age_lightweight(
+                    loaded.rgb_array[by1:by2, bx1:bx2]
+                )
+
+        persons: list[DetectedPersonOutput] = []
+        faces_count = 0
+        for cand_idx, cand in enumerate(candidates):
+            bx1, by1, bx2, by2 = cand["bbox_px"]
+            face_found = bool(cand["face_found"])
+            age = age_by_candidate.get(cand_idx) if face_found else None
+            if face_found:
+                faces_count += 1
+            persons.append(
+                DetectedPersonOutput(
+                    index=int(cand["index"]),
+                    label=f"Kişi #{int(cand['index']):02d}",
+                    age_group=_age_to_group(age),
+                    estimated_age=age,
+                    confidence=float(cand["conf"]),
+                    face_detected=face_found,
+                    bbox_x1=round(max(0.0, min(1.0, bx1 / w)), 4),
+                    bbox_y1=round(max(0.0, min(1.0, by1 / h)), 4),
+                    bbox_x2=round(max(0.0, min(1.0, bx2 / w)), 4),
+                    bbox_y2=round(max(0.0, min(1.0, by2 / h)), 4),
+                )
+            )
 
         ages = [p.estimated_age for p in persons if p.estimated_age is not None]
         if ages:

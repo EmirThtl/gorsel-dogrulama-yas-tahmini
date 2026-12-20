@@ -127,8 +127,15 @@ class ForensicSignalService:
 
     @staticmethod
     def _compute_srm_and_chromatic_noise(rgb_array: np.ndarray) -> tuple[float, float]:
-        """Compute SRM multi-kernel residual flatness and cross-channel RGB noise correlation."""
-        work_rgb = cv2.resize(rgb_array, (512, 512), interpolation=cv2.INTER_AREA).astype(np.float32)
+        """Compute SRM residual flatness & RGB noise correlation on native 1:1 center pixels."""
+        h, w = rgb_array.shape[:2]
+        if h >= 512 and w >= 512:
+            # Native 1:1 center crop preserves genuine camera Bayer sensor noise on 12MP+ phone photos
+            y0 = (h - 512) // 2
+            x0 = (w - 512) // 2
+            work_rgb = rgb_array[y0 : y0 + 512, x0 : x0 + 512].astype(np.float32)
+        else:
+            work_rgb = cv2.resize(rgb_array, (512, 512), interpolation=cv2.INTER_AREA).astype(np.float32)
         gray = cv2.cvtColor(work_rgb, cv2.COLOR_RGB2GRAY)
 
         # Multi-kernel SRM residual standard deviations
@@ -146,11 +153,11 @@ class ForensicSignalService:
         gb_corr = float(np.corrcoef(g_res, b_res)[0, 1]) if np.std(g_res) > 1e-4 and np.std(b_res) > 1e-4 else 0.0
         avg_corr = (abs(rg_corr) + abs(gb_corr)) / 2.0
 
-        # Diffusion VAEs often generate either overly coupled (>0.92) or abnormally decoupled (<0.35) channel noise
-        if avg_corr > 0.88:
-            chroma_score = _clamp((avg_corr - 0.84) / 0.14 * 90.0, 5.0, 92.0)
-        elif avg_corr < 0.45:
-            chroma_score = _clamp((0.48 - avg_corr) / 0.35 * 85.0, 5.0, 90.0)
+        # Diffusion VAEs often generate either overly coupled (>0.94) or abnormally decoupled (<0.38) channel noise
+        if avg_corr > 0.90:
+            chroma_score = _clamp((avg_corr - 0.87) / 0.12 * 88.0, 5.0, 92.0)
+        elif avg_corr < 0.42:
+            chroma_score = _clamp((0.45 - avg_corr) / 0.35 * 85.0, 5.0, 90.0)
         else:
             chroma_score = 18.0
 

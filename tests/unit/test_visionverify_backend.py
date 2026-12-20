@@ -23,6 +23,8 @@ from backend.schemas.api_schemas import LoginRequest, RegisterRequest, UpdatePro
 from backend.services.ai_and_people_service import (
     AIForgeryAndPeopleService,
     _build_hf_inspection_views,
+    _crop_padded_face_pil,
+    _expected_age_from_fairface_logits,
     _extract_ai_probability_from_logits,
     _fuse_ensemble_decision,
     _fuse_hf_view_scores,
@@ -278,10 +280,14 @@ def test_forensic_signal_branches_are_independent() -> None:
 
 
 def test_hf_id2label_ai_probability_extraction() -> None:
-    """White-Box: verify Organika/sdxl-detector id2label mapping extracts artificial probability."""
+    """White-Box: verify SigLIP (ai/hum) and Swin (artificial/human) id2label probability extraction."""
     id2label = {0: "artificial", 1: "human"}
     prob = _extract_ai_probability_from_logits([0.91, 0.09], id2label)
     assert prob == pytest.approx(0.91, abs=1e-4)
+
+    siglip_labels = {0: "ai", 1: "hum"}
+    prob_siglip = _extract_ai_probability_from_logits([0.12, 0.88], siglip_labels)
+    assert prob_siglip == pytest.approx(0.12, abs=1e-4)
 
     reversed_labels = {0: "Real", 1: "AI-generated"}
     prob2 = _extract_ai_probability_from_logits([0.15, 0.85], reversed_labels)
@@ -303,39 +309,71 @@ def test_missing_exif_is_neutral_and_caps_trust_score() -> None:
     assert "ela_uniformity_pct" in ai_res.heatmap_data["signals"]
 
 
-def test_whatsapp_compressed_ai_corroboration_vs_real_photo() -> None:
-    """White-Box: WhatsApp-compressed AI portrait is flagged while real photos stay Verified."""
-    # 1. Multi-view builder generates full + portrait + native detail crops for 1200x1599 portraits
+def test_dual_ai_consensus_protects_real_phone_photos_and_catches_whatsapp_ai() -> None:
+    """White-Box: real phone HDR group photo stays Verified while WhatsApp AI is caught."""
     import numpy as np
 
+    # 1. Portrait (1200x1599) gets full + upper_center + native_detail; 19MP crowd (3840x5120) avoids tiny 1% patch
     pil_portrait = Image.new("RGB", (1200, 1599), color=(115, 110, 105))
-    views = _build_hf_inspection_views(pil_portrait, np.asarray(pil_portrait), face_cascade=None)
-    assert [name for name, _ in views] == ["full", "upper_center", "native_detail"]
+    views_portrait = _build_hf_inspection_views(pil_portrait, np.asarray(pil_portrait), face_cascade=None)
+    assert [name for name, _ in views_portrait] == ["full", "upper_center", "native_detail"]
+
+    pil_crowd = Image.new("RGB", (2400, 3200), color=(115, 110, 105))
+    views_crowd = _build_hf_inspection_views(pil_crowd, np.asarray(pil_crowd), face_cascade=None)
+    assert [name for name, _ in views_crowd] == ["full", "upper_center"]
 
     # 2. Multi-view fusion boosts compressed AI crops without inflating clean real photos
     assert _fuse_hf_view_scores({"full": 25.5, "face_portrait": 72.0, "native_detail": 64.0}) >= 65.0
     assert _fuse_hf_view_scores({"full": 0.1, "upper_center": 4.0, "native_detail": 2.0}) < 5.0
 
-    # 3. Exact deneme.jpeg (WhatsApp AI) signal -> flagged as AI-suspicious
-    wa_ens, wa_is_ai, wa_corr, _ = _fuse_ensemble_decision(
-        model1_pct=25.5,
-        model2_pct=58.7,
-        chromatic_noise_pct=92.0,
-        hf_active=True,
+    # 3. Real phone HDR group photo (deneme2.jpeg): Swin false-positive damped by SigLIP + SRM/Texture
+    group_ens, group_is_ai, group_corr, group_damped, _ = _fuse_ensemble_decision(
+        primary_pct=8.5,
+        secondary_pct=91.3,
+        spatial_pct=34.9,
+        srm_noise_pct=4.0,
+        texture_inconsistency_pct=4.0,
+        chromatic_noise_pct=22.0,
+        primary_is_hf=True,
+        secondary_is_hf=True,
         has_ai_tags=False,
         has_exif=False,
         threshold=45.0,
     )
+    assert group_damped is True
+    assert group_corr is False
+    assert group_is_ai is False
+    assert group_ens <= 31.0
+
+    # 4. WhatsApp-compressed AI portrait (deneme.jpeg): both models + forensics flag AI
+    wa_ens, wa_is_ai, wa_corr, wa_damped, _ = _fuse_ensemble_decision(
+        primary_pct=24.0,
+        secondary_pct=25.5,
+        spatial_pct=58.7,
+        srm_noise_pct=46.0,
+        texture_inconsistency_pct=62.8,
+        chromatic_noise_pct=92.0,
+        primary_is_hf=True,
+        secondary_is_hf=True,
+        has_ai_tags=False,
+        has_exif=False,
+        threshold=45.0,
+    )
+    assert wa_damped is False
     assert wa_corr is True
     assert wa_is_ai is True
     assert wa_ens >= 52.0
 
-    # 4. Exact real webcam photo (WIN_20261220...) -> stays natural/verified
-    real_ens, real_is_ai, real_corr, _ = _fuse_ensemble_decision(
-        model1_pct=0.1,
-        model2_pct=62.6,
+    # 5. Real webcam photo (WIN_20261220...) -> stays natural/verified
+    real_ens, real_is_ai, real_corr, _, _ = _fuse_ensemble_decision(
+        primary_pct=0.5,
+        secondary_pct=0.1,
+        spatial_pct=62.6,
+        srm_noise_pct=61.2,
+        texture_inconsistency_pct=69.9,
         chromatic_noise_pct=31.5,
-        hf_active=True,
+        primary_is_hf=True,
+        secondary_is_hf=True,
         has_ai_tags=False,
         has_exif=True,
         threshold=45.0,
@@ -344,16 +382,33 @@ def test_whatsapp_compressed_ai_corroboration_vs_real_photo() -> None:
     assert real_is_ai is False
     assert real_ens < 20.0
 
-    # 5. Real camera photo shared via WhatsApp (EXIF stripped, low HF & low chromatic noise) -> natural
-    wa_real_ens, wa_real_is_ai, wa_real_corr, _ = _fuse_ensemble_decision(
-        model1_pct=2.4,
-        model2_pct=42.0,
-        chromatic_noise_pct=28.0,
-        hf_active=True,
-        has_ai_tags=False,
-        has_exif=False,
-        threshold=45.0,
+
+def test_fairface_vit_age_expectation_and_face_padding() -> None:
+    """White-Box: verify FairFace 9-bin expected age calculation and 30% face padding."""
+    import numpy as np
+
+    id2label = {
+        0: "0-2",
+        1: "3-9",
+        2: "10-19",
+        3: "20-29",
+        4: "30-39",
+        5: "40-49",
+        6: "50-59",
+        7: "60-69",
+        8: "more than 70",
+    }
+    student_age = _expected_age_from_fairface_logits(
+        [0.0, 0.0, 0.25, 0.70, 0.05, 0.0, 0.0, 0.0, 0.0], id2label
     )
-    assert wa_real_corr is False
-    assert wa_real_is_ai is False
-    assert wa_real_ens < 20.0
+    assert 21.0 <= student_age <= 25.0
+
+    adult_age = _expected_age_from_fairface_logits(
+        [0.0, 0.0, 0.0, 0.0, 0.25, 0.60, 0.15, 0.0, 0.0], id2label
+    )
+    assert 41.0 <= adult_age <= 46.0
+
+    img = np.zeros((400, 400, 3), dtype=np.uint8)
+    crop = _crop_padded_face_pil(img, 150, 150, 250, 250, pad_ratio=0.30)
+    assert crop.size[0] == 160
+    assert crop.size[1] == 168

@@ -55,7 +55,8 @@ class Settings(BaseSettings):
     # Model Files & Pretrained Hugging Face Identifiers (CPU-friendly on 4 GB RAM VDS)
     weights_dir: str = Field(default="weights")
     yolo_model_name: str = Field(default="yolov8n.pt")
-    ai_detector_model_id: str = Field(default="Organika/sdxl-detector")
+    ai_detector_model_id: str = Field(default="Ateeqq/ai-vs-human-image-detector")
+    ai_secondary_model_id: str = Field(default="Organika/sdxl-detector")
     xception_model_id: str = Field(default="xception")
     age_model_id: str = Field(default="nateraw/vit-age-classifier")
 

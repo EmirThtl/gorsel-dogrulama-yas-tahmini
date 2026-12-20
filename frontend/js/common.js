@@ -689,15 +689,33 @@
     });
   }
 
-  function drawPillTag(ctx, text, x, y, fillHex, fontSize) {
+  function boxesOverlap(a, b) {
+    return a.x < b.x + b.w + 4 && a.x + a.w + 4 > b.x && a.y < b.y + b.h + 4 && a.y + a.h + 4 > b.y;
+  }
+
+  function drawPillTag(ctx, text, x, y, fillHex, fontSize, placedRects) {
     ctx.save();
     ctx.font = `600 ${fontSize}px Inter, -apple-system, sans-serif`;
-    const padX = Math.round(fontSize * 0.62);
-    const padY = Math.round(fontSize * 0.36);
+    const padX = Math.round(fontSize * 0.56);
+    const padY = Math.round(fontSize * 0.34);
     const w = ctx.measureText(text).width + padX * 2;
     const h = fontSize + padY * 2;
     const safeX = Math.max(6, Math.min(x, ctx.canvas.width - w - 6));
-    const safeY = y - h - 8 >= 6 ? y - h - 8 : Math.min(ctx.canvas.height - h - 6, y + 8);
+    let safeY = y - h - 6 >= 6 ? y - h - 6 : Math.min(ctx.canvas.height - h - 6, y + 6);
+
+    if (Array.isArray(placedRects)) {
+      let attempts = 0;
+      while (attempts < 12 && placedRects.some((r) => boxesOverlap({ x: safeX, y: safeY, w, h }, r))) {
+        const direction = attempts % 2 === 0 ? -1 : 1;
+        const step = Math.ceil((attempts + 1) / 2) * (h + 4);
+        const candidateY = safeY + direction * step;
+        if (candidateY >= 6 && candidateY + h <= ctx.canvas.height - 6) {
+          safeY = candidateY;
+        }
+        attempts += 1;
+      }
+      placedRects.push({ x: safeX, y: safeY, w, h });
+    }
 
     ctx.fillStyle = fillHex;
     ctx.beginPath();
@@ -731,10 +749,14 @@
   function drawFacesLayer(ctx, record, includeId) {
     const w = ctx.canvas.width;
     const h = ctx.canvas.height;
-    const fontSize = Math.max(12, Math.round(Math.min(w, h) * 0.026));
-    const lineWidth = Math.max(2, Math.round(Math.min(w, h) * 0.004));
+    const persons = record.persons || [];
+    const isCrowd = persons.length >= 6;
+    const fontScale = isCrowd ? 0.017 : 0.024;
+    const fontSize = Math.max(11, Math.round(Math.min(w, h) * fontScale));
+    const lineWidth = Math.max(2, Math.round(Math.min(w, h) * (isCrowd ? 0.0028 : 0.004)));
+    const placedPills = [];
 
-    (record.persons || []).forEach((person, idx) => {
+    persons.forEach((person, idx) => {
       const color = FACE_PALETTE[idx % FACE_PALETTE.length];
       const b = person.bboxNorm;
       const box = {
@@ -754,13 +776,22 @@
       ctx.stroke();
       ctx.restore();
 
-      drawFaceLandmarks(ctx, box, color);
+      if (person.faceDetected !== false) {
+        drawFaceLandmarks(ctx, box, color);
+      }
 
-      const idSuffix = includeId ? ` (ID: #0${person.index})` : "";
+      const agePart = person.age !== null && person.age !== undefined ? `~${Math.round(person.age)} Yaş` : "Yüz Yok";
       const conf = includeId ? Number(person.confidence).toFixed(1) : Math.round(person.confidence);
-      const label = `Kişi ${person.index}: ~${Math.round(person.age)} Yaş | Güven: %${conf}${idSuffix}`;
-      const labelY = includeId ? box.y1 : (idx % 2 === 0 ? box.y2 + 6 : box.y1);
-      drawPillTag(ctx, label, box.x1, labelY, color, fontSize);
+      let label;
+      if (isCrowd && !includeId) {
+        const shortAge = person.age !== null && person.age !== undefined ? `~${Math.round(person.age)}Y` : "?";
+        label = `#${person.index}: ${shortAge}`;
+      } else {
+        const idSuffix = includeId ? ` (ID: #0${person.index})` : "";
+        label = `Kişi ${person.index}: ${agePart} | Güven: %${conf}${idSuffix}`;
+      }
+      const labelY = includeId || isCrowd ? box.y1 : (idx % 2 === 0 ? box.y2 + 6 : box.y1);
+      drawPillTag(ctx, label, box.x1, labelY, color, fontSize, placedPills);
     });
   }
 
