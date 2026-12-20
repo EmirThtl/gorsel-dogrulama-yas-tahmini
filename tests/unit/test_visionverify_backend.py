@@ -23,10 +23,13 @@ from backend.schemas.api_schemas import LoginRequest, RegisterRequest, UpdatePro
 from backend.services.ai_and_people_service import (
     AIForgeryAndPeopleService,
     _align_and_crop_face_rgb,
+    _average_tta_ages,
     _build_hf_inspection_views,
+    _crop_body_bgr,
     _crop_padded_face_pil,
     _expected_age_from_fairface_logits,
     _extract_ai_probability_from_logits,
+    _extract_mivolo_ages,
     _filter_foreground_faces,
     _fuse_ensemble_decision,
     _fuse_hf_view_scores,
@@ -544,3 +547,27 @@ def test_eye_alignment_and_hybrid_age_fusion() -> None:
     # Single-model fallbacks
     assert _fuse_hybrid_age(33.2, None) == 33.2
     assert _fuse_hybrid_age(None, 24.5) == 24.5
+
+
+def test_mivolo_v2_crop_output_and_tta_averaging() -> None:
+    """White-Box: verify MiVOLO v2 BGR body crop, age tensor unpacking, and Flip TTA averaging."""
+    import numpy as np
+
+    rgb = np.zeros((300, 200, 3), dtype=np.uint8)
+    rgb[:, :, 0] = 210  # R=210, G=0, B=0
+    body_bgr = _crop_body_bgr(rgb, (20, 40, 180, 280))
+    assert body_bgr is not None
+    assert body_bgr.shape == (240, 160, 3)
+    # RGB->BGR swap verified (Red moves to channel index 2)
+    assert int(body_bgr[0, 0, 2]) == 210 and int(body_bgr[0, 0, 0]) == 0
+    assert _crop_body_bgr(rgb, None) is None
+    assert _crop_body_bgr(rgb, (10, 10, 18, 18)) is None
+
+    assert _extract_mivolo_ages([[24.34], [41.82]]) == [24.3, 41.8]
+    assert _extract_mivolo_ages([22.5, 99.0, -2.0]) == [22.5, 85.0, 1.0]
+    assert _extract_mivolo_ages(27.46) == [27.5]
+
+    tta_avg = _average_tta_ages([23.4, 41.0], [24.2, 42.6])
+    assert tta_avg == [23.8, 41.8]
+    # Deterministic identical inputs produce exact identical output
+    assert _average_tta_ages([23.4], [24.2]) == _average_tta_ages([23.4], [24.2])

@@ -234,6 +234,48 @@ def _align_and_crop_face_rgb(
     )
 
 
+def _crop_body_bgr(
+    rgb_array: np.ndarray, body_bbox_px: tuple[int, int, int, int] | None
+) -> np.ndarray | None:
+    """Extract a clamped BGR body crop for MiVOLO v2 (returns None if no body box exists)."""
+    if body_bbox_px is None:
+        return None
+    h, w = rgb_array.shape[:2]
+    x1 = max(0, min(w, int(body_bbox_px[0])))
+    y1 = max(0, min(h, int(body_bbox_px[1])))
+    x2 = max(0, min(w, int(body_bbox_px[2])))
+    y2 = max(0, min(h, int(body_bbox_px[3])))
+    if x2 - x1 < 16 or y2 - y1 < 16:
+        return None
+    return cv2.cvtColor(rgb_array[y1:y2, x1:x2], cv2.COLOR_RGB2BGR)
+
+
+def _extract_mivolo_ages(raw_age_values: Any) -> list[float]:
+    """Normalize MiVOLO age_output (scalar, 1D [B], or 2D [B, 1]) into clamped age floats."""
+    if isinstance(raw_age_values, (int, float)):
+        flat = [float(raw_age_values)]
+    elif isinstance(raw_age_values, list):
+        flat = []
+        for item in raw_age_values:
+            if isinstance(item, list) and item:
+                flat.append(float(item[0]))
+            elif isinstance(item, (int, float)):
+                flat.append(float(item))
+    else:
+        flat = []
+    return [round(max(1.0, min(85.0, val)), 1) for val in flat]
+
+
+def _average_tta_ages(orig_ages: list[float], flip_ages: list[float]) -> list[float]:
+    """Average original and horizontally-flipped TTA age predictions deterministically."""
+    if len(orig_ages) != len(flip_ages):
+        return orig_ages
+    return [
+        round(max(1.0, min(85.0, (a + b) / 2.0)), 1)
+        for a, b in zip(orig_ages, flip_ages, strict=True)
+    ]
+
+
 def _fuse_hybrid_age(insightface_age: float | None, fairface_age: float | None) -> float | None:
     """Fuse FairFace ViT (primary for youth/adults) with InsightFace ONNX (strong for 45+ seniors)."""
     if insightface_age is None and fairface_age is None:
@@ -831,6 +873,78 @@ class AIForgeryAndPeopleService:
         boxes.sort(key=lambda b: (b[0], b[1]))
         return boxes
 
+    def _try_mivolo_age_batch(
+        self,
+        face_bgr_crops: list[np.ndarray],
+        body_bgr_crops: list[np.ndarray | None],
+    ) -> list[float] | None:
+        """Predict consistent ages via MiVOLO v2 (face + body, Singleton, adaptive Flip TTA)."""
+        if self._settings.lightweight_mode or not face_bgr_crops:
+            return None
+        try:
+            import mivolo  # noqa: F401
+            import torch
+            from transformers import AutoConfig, AutoImageProcessor, AutoModelForImageClassification
+        except ImportError:
+            return None
+
+        model_id = self._settings.mivolo_model_id
+
+        def _load_mivolo_bundle() -> tuple[Any, Any]:
+            config = AutoConfig.from_pretrained(model_id, trust_remote_code=True)
+            dtype = (
+                torch.float16
+                if (self._manager.device == "cuda" and self._manager.fp16_enabled)
+                else torch.float32
+            )
+            model = AutoModelForImageClassification.from_pretrained(
+                model_id,
+                config=config,
+                trust_remote_code=True,
+                torch_dtype=dtype,
+                low_cpu_mem_usage=False,
+            )
+            model.to(self._manager.device)
+            model.eval()
+            processor = AutoImageProcessor.from_pretrained(model_id, trust_remote_code=True)
+            return processor, model
+
+        def _infer_chunk(
+            processor: Any,
+            model: Any,
+            faces: list[np.ndarray],
+            bodies: list[np.ndarray | None],
+        ) -> list[float]:
+            faces_in = processor(images=faces)["pixel_values"].to(dtype=model.dtype, device=model.device)
+            bodies_in = processor(images=bodies)["pixel_values"].to(dtype=model.dtype, device=model.device)
+            outputs = model(faces_input=faces_in, body_input=bodies_in)
+            raw_vals = outputs.age_output.detach().cpu().tolist()
+            del faces_in, bodies_in, outputs
+            return _extract_mivolo_ages(raw_vals)
+
+        try:
+            processor, model = self._manager.get_or_load(f"hf_mivolo:{model_id}", _load_mivolo_bundle)
+            use_tta = len(face_bgr_crops) <= self._settings.mivolo_tta_max_faces
+            predicted_ages: list[float] = []
+            # Keep mini-batch small (4 dual 384x384 crops) to stay comfortably within 4 GB RAM
+            chunk_size = 4
+            with self._manager.inference_context():
+                for start in range(0, len(face_bgr_crops), chunk_size):
+                    f_chunk = face_bgr_crops[start : start + chunk_size]
+                    b_chunk = body_bgr_crops[start : start + chunk_size]
+                    orig_chunk_ages = _infer_chunk(processor, model, f_chunk, b_chunk)
+                    if use_tta:
+                        f_flip = [cv2.flip(f, 1) for f in f_chunk]
+                        b_flip = [cv2.flip(b, 1) if b is not None else None for b in b_chunk]
+                        flip_chunk_ages = _infer_chunk(processor, model, f_flip, b_flip)
+                        predicted_ages.extend(_average_tta_ages(orig_chunk_ages, flip_chunk_ages))
+                    else:
+                        predicted_ages.extend(orig_chunk_ages)
+            return predicted_ages
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("MiVOLO v2 (%s) unavailable, falling back to secondary age estimator: %s", model_id, exc)
+            return None
+
     def _try_insightface_age_batch(self, aligned_96_rgb_crops: list[np.ndarray]) -> list[float] | None:
         """Predict continuous ages via 1.3 MB InsightFace genderage.onnx on CPU (~5ms/face)."""
         if self._settings.lightweight_mode or not aligned_96_rgb_crops:
@@ -947,10 +1061,12 @@ class AIForgeryAndPeopleService:
                             best_yidx = yidx
                             best_yscore = yconf
 
+                body_box_matched: tuple[int, int, int, int] | None = None
                 if best_yidx is not None and yolo_boxes is not None:
                     used_yolo.add(best_yidx)
                     bx1, by1, bx2, by2, yconf = yolo_boxes[best_yidx]
-                    matched_body_boxes.append((bx1, by1, bx2, by2))
+                    body_box_matched = (bx1, by1, bx2, by2)
+                    matched_body_boxes.append(body_box_matched)
                     conf_pct = round(max(yconf, fscore) * 100.0, 1)
                 else:
                     conf_pct = round(fscore * 100.0, 1)
@@ -960,6 +1076,7 @@ class AIForgeryAndPeopleService:
                         "conf": conf_pct,
                         "face_found": True,
                         "bbox_px": (fx1, fy1, fx2, fy2),
+                        "body_bbox_px": body_box_matched,
                         "landmarks_5pt": lm5,
                     }
                 )
@@ -987,6 +1104,7 @@ class AIForgeryAndPeopleService:
                                         "conf": round(max(yconf, rfscore) * 100.0, 1),
                                         "face_found": True,
                                         "bbox_px": rbox,
+                                        "body_bbox_px": (cx1, cy1, cx2, cy2),
                                         "landmarks_5pt": rlm5,
                                     }
                                 )
@@ -1005,6 +1123,7 @@ class AIForgeryAndPeopleService:
                             "conf": round(yconf * 100.0, 1),
                             "face_found": False,
                             "bbox_px": (cx1, cy1, cx2, cy2),
+                            "body_bbox_px": (cx1, cy1, cx2, cy2),
                             "landmarks_5pt": None,
                         }
                     )
@@ -1022,6 +1141,7 @@ class AIForgeryAndPeopleService:
                         "conf": round(float(f[4]) * 100.0, 1),
                         "face_found": True,
                         "bbox_px": (int(f[0]), int(f[1]), int(f[2]), int(f[3])),
+                        "body_bbox_px": None,
                         "landmarks_5pt": None,
                     }
                 )
@@ -1032,7 +1152,7 @@ class AIForgeryAndPeopleService:
     def detect_people_and_ages(
         self, loaded: LoadedImage, min_confidence_pct: int | None = None
     ) -> PeopleAndAgeOutput:
-        """Detect foreground subjects (multi-scale YuNet + YOLOv8n) and estimate hybrid ages."""
+        """Detect foreground subjects (YuNet + YOLOv8n) and estimate ages via MiVOLO v2 (with fallback)."""
         h, w = loaded.rgb_array.shape[:2]
         min_conf = (min_confidence_pct / 100.0) if min_confidence_pct else self._settings.person_confidence_threshold
 
@@ -1040,16 +1160,42 @@ class AIForgeryAndPeopleService:
         yunet_faces = self._detect_yunet_faces(loaded.rgb_array)
         candidates = self._collect_foreground_candidates(loaded.rgb_array, yolo_boxes, yunet_faces)
 
-        aligned_96_crops: list[np.ndarray] = []
-        aligned_vit_pil_crops: list[Image.Image] = []
+        mivolo_face_bgr_crops: list[np.ndarray] = []
+        mivolo_body_bgr_crops: list[np.ndarray | None] = []
         face_candidate_indices: list[int] = []
         for idx, cand in enumerate(candidates):
             if cand["face_found"]:
                 box = cand["bbox_px"]
                 lm5 = cand.get("landmarks_5pt")
                 face_candidate_indices.append(idx)
-                # InsightFace Attribute.get() official spec: 96x96 RGB float32 [0..255],
-                # scale = 96 / (max(w, h) * 1.5), rotate = 0, constant zero border.
+                aligned_384_rgb = _align_and_crop_face_rgb(
+                    loaded.rgb_array,
+                    box,
+                    lm5,
+                    output_size=384,
+                    scale_factor=1.55,
+                    y_shift_ratio=0.04,
+                    align_eyes=True,
+                    constant_border=False,
+                )
+                mivolo_face_bgr_crops.append(cv2.cvtColor(aligned_384_rgb, cv2.COLOR_RGB2BGR))
+                mivolo_body_bgr_crops.append(_crop_body_bgr(loaded.rgb_array, cand.get("body_bbox_px")))
+
+        # Primary SOTA age estimator: MiVOLO v2 (face + body, ~115 MB, adaptive Flip TTA)
+        mivolo_ages = self._try_mivolo_age_batch(mivolo_face_bgr_crops, mivolo_body_bgr_crops)
+
+        age_by_candidate: dict[int, float] = {}
+        if mivolo_ages is not None and len(mivolo_ages) == len(face_candidate_indices):
+            for pos, cand_idx in enumerate(face_candidate_indices):
+                age_by_candidate[cand_idx] = mivolo_ages[pos]
+        else:
+            # Secondary fallback when MiVOLO v2 is unavailable (e.g. offline/unit tests)
+            aligned_96_crops: list[np.ndarray] = []
+            aligned_vit_pil_crops: list[Image.Image] = []
+            for cand_idx in face_candidate_indices:
+                cand = candidates[cand_idx]
+                box = cand["bbox_px"]
+                lm5 = cand.get("landmarks_5pt")
                 aligned_96_crops.append(
                     _align_and_crop_face_rgb(
                         loaded.rgb_array,
@@ -1062,7 +1208,6 @@ class AIForgeryAndPeopleService:
                         constant_border=True,
                     )
                 )
-                # FairFace ViT benefits from 5-point eye alignment + 1.70x square head/hair margin
                 aligned_224 = _align_and_crop_face_rgb(
                     loaded.rgb_array,
                     box,
@@ -1075,21 +1220,19 @@ class AIForgeryAndPeopleService:
                 )
                 aligned_vit_pil_crops.append(Image.fromarray(aligned_224, mode="RGB"))
 
-        insight_ages = self._try_insightface_age_batch(aligned_96_crops)
-        fairface_ages = self._try_hf_age_batch(aligned_vit_pil_crops)
-
-        age_by_candidate: dict[int, float] = {}
-        for pos, cand_idx in enumerate(face_candidate_indices):
-            if_age = insight_ages[pos] if insight_ages is not None and pos < len(insight_ages) else None
-            ff_age = fairface_ages[pos] if fairface_ages is not None and pos < len(fairface_ages) else None
-            fused_age = _fuse_hybrid_age(if_age, ff_age)
-            if fused_age is not None:
-                age_by_candidate[cand_idx] = fused_age
-            else:
-                bx1, by1, bx2, by2 = candidates[cand_idx]["bbox_px"]
-                age_by_candidate[cand_idx] = self._estimate_face_age_lightweight(
-                    loaded.rgb_array[by1:by2, bx1:bx2]
-                )
+            insight_ages = self._try_insightface_age_batch(aligned_96_crops)
+            fairface_ages = self._try_hf_age_batch(aligned_vit_pil_crops)
+            for pos, cand_idx in enumerate(face_candidate_indices):
+                if_age = insight_ages[pos] if insight_ages is not None and pos < len(insight_ages) else None
+                ff_age = fairface_ages[pos] if fairface_ages is not None and pos < len(fairface_ages) else None
+                fused_age = _fuse_hybrid_age(if_age, ff_age)
+                if fused_age is not None:
+                    age_by_candidate[cand_idx] = fused_age
+                else:
+                    bx1, by1, bx2, by2 = candidates[cand_idx]["bbox_px"]
+                    age_by_candidate[cand_idx] = self._estimate_face_age_lightweight(
+                        loaded.rgb_array[by1:by2, bx1:bx2]
+                    )
 
         persons: list[DetectedPersonOutput] = []
         faces_count = 0

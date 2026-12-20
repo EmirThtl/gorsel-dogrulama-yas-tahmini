@@ -8,3 +8,5 @@ timm==1.0.15
 transformers==4.51.3
 huggingface-hub==0.31.2
 raiw-source-classify>=0.1.0
+# Install MiVOLO v2 library without overwriting pinned ultralytics/timm/opencv:
+#   pip install --no-deps --no-build-isolation git+https://github.com/WildChlamydia/MiVOLO.git

@@ -62,6 +62,8 @@ class Settings(BaseSettings):
     ai_detector_model_id: str = Field(default="wiltodelta/ai-image-detector")
     ai_secondary_model_id: str = Field(default="Organika/sdxl-detector")
     xception_model_id: str = Field(default="xception")
+    mivolo_model_id: str = Field(default="iitolstykh/mivolo_v2")
+    mivolo_tta_max_faces: int = Field(default=4, ge=0, le=20)
     age_model_id: str = Field(default="nateraw/vit-age-classifier")
 
     @property
