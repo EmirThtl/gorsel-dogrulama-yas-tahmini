@@ -234,10 +234,31 @@ def _align_and_crop_face_rgb(
     )
 
 
+def _crop_mivolo_face_bgr(
+    rgb_array: np.ndarray, face_bbox_px: tuple[int, int, int, int]
+) -> np.ndarray:
+    """Extract official MiVOLO tight BGR face crop (lets MiVOLOImageProcessor apply black letterbox)."""
+    h, w = rgb_array.shape[:2]
+    x1, y1, x2, y2 = face_bbox_px
+    fw = max(1, x2 - x1)
+    fh = max(1, y2 - y1)
+    # Subtle 4-6% forehead/chin margin matches YOLO-face boxes while keeping native MiVOLO scale
+    cx1 = max(0, int(round(x1 - fw * 0.04)))
+    cy1 = max(0, int(round(y1 - fh * 0.06)))
+    cx2 = min(w, int(round(x2 + fw * 0.04)))
+    cy2 = min(h, int(round(y2 + fh * 0.04)))
+    if cx2 <= cx1 or cy2 <= cy1:
+        cx1, cy1, cx2, cy2 = max(0, x1), max(0, y1), min(w, max(x1 + 1, x2)), min(h, max(y1 + 1, y2))
+    return cv2.cvtColor(rgb_array[cy1:cy2, cx1:cx2], cv2.COLOR_RGB2BGR)
+
+
 def _crop_body_bgr(
-    rgb_array: np.ndarray, body_bbox_px: tuple[int, int, int, int] | None
+    rgb_array: np.ndarray,
+    body_bbox_px: tuple[int, int, int, int] | None,
+    all_face_boxes: list[tuple[int, int, int, int]] | None = None,
+    other_body_boxes: list[tuple[int, int, int, int]] | None = None,
 ) -> np.ndarray | None:
-    """Extract a clamped BGR body crop for MiVOLO v2 (returns None if no body box exists)."""
+    """Extract official MiVOLO BGR body crop masking out faces & overlapping neighbor persons."""
     if body_bbox_px is None:
         return None
     h, w = rgb_array.shape[:2]
@@ -245,9 +266,51 @@ def _crop_body_bgr(
     y1 = max(0, min(h, int(body_bbox_px[1])))
     x2 = max(0, min(w, int(body_bbox_px[2])))
     y2 = max(0, min(h, int(body_bbox_px[3])))
-    if x2 - x1 < 16 or y2 - y1 < 16:
+    crop_w, crop_h = x2 - x1, y2 - y1
+    # Official MiVOLO MIN_PERSON_SIZE = 50
+    if crop_w < 50 or crop_h < 50:
         return None
-    return cv2.cvtColor(rgb_array[y1:y2, x1:x2], cv2.COLOR_RGB2BGR)
+
+    obj_bgr = cv2.cvtColor(rgb_array[y1:y2, x1:x2], cv2.COLOR_RGB2BGR).copy()
+    cur_box = (x1, y1, x2, y2)
+    crop_round_rate = 0.30
+
+    # 1. Mask out all intersecting face boxes (including this person's own face, per official MiVOLO)
+    for fbox in all_face_boxes or ():
+        if _bbox_iou(cur_box, fbox) <= 1e-6:
+            continue
+        ox1 = max(fbox[0] - x1, 0)
+        oy1 = max(fbox[1] - y1, 0)
+        ox2 = min(fbox[2] - x1, crop_w)
+        oy2 = min(fbox[3] - y1, crop_h)
+        if ox2 > ox1 and oy2 > oy1:
+            obj_bgr[oy1:oy2, ox1:ox2] = 0
+
+    # 2. Mask out overlapping neighboring person boxes with MiVOLO CROP_ROUND_RATE = 0.30
+    for pbox in other_body_boxes or ():
+        if pbox == cur_box or _bbox_iou(cur_box, pbox) <= 1e-6:
+            continue
+        ox1 = max(pbox[0] - x1, 0)
+        oy1 = max(pbox[1] - y1, 0)
+        ox2 = min(pbox[2] - x1, crop_w)
+        oy2 = min(pbox[3] - y1, crop_h)
+        if ox2 <= ox1 or oy2 <= oy1:
+            continue
+        if (oy1 / crop_h) < crop_round_rate:
+            oy1 = 0
+        if ((crop_h - oy2) / crop_h) < crop_round_rate:
+            oy2 = crop_h
+        if (ox1 / crop_w) < crop_round_rate:
+            ox1 = 0
+        if ((crop_w - ox2) / crop_w) < crop_round_rate:
+            ox2 = crop_w
+        obj_bgr[oy1:oy2, ox1:ox2] = 0
+
+    # Official MiVOLO MIN_PERSON_CROP_AFTERCUT_RATIO = 0.40 -> return None if heavily occluded
+    remain_ratio = float(np.count_nonzero(obj_bgr)) / float(obj_bgr.size)
+    if remain_ratio < 0.40:
+        return None
+    return obj_bgr
 
 
 def _extract_mivolo_ages(raw_age_values: Any) -> list[float]:
@@ -1160,26 +1223,37 @@ class AIForgeryAndPeopleService:
         yunet_faces = self._detect_yunet_faces(loaded.rgb_array)
         candidates = self._collect_foreground_candidates(loaded.rgb_array, yolo_boxes, yunet_faces)
 
+        all_face_boxes: list[tuple[int, int, int, int]] = [
+            c["bbox_px"] for c in candidates if c["face_found"]
+        ]
+        all_body_boxes: list[tuple[int, int, int, int]] = [
+            (max(0, b[0]), max(0, b[1]), min(w, b[2]), min(h, b[3]))
+            for b in (yolo_boxes or ())
+        ]
+
         mivolo_face_bgr_crops: list[np.ndarray] = []
         mivolo_body_bgr_crops: list[np.ndarray | None] = []
         face_candidate_indices: list[int] = []
         for idx, cand in enumerate(candidates):
             if cand["face_found"]:
                 box = cand["bbox_px"]
-                lm5 = cand.get("landmarks_5pt")
-                face_candidate_indices.append(idx)
-                aligned_384_rgb = _align_and_crop_face_rgb(
-                    loaded.rgb_array,
-                    box,
-                    lm5,
-                    output_size=384,
-                    scale_factor=1.55,
-                    y_shift_ratio=0.04,
-                    align_eyes=True,
-                    constant_border=False,
+                body_box = cand.get("body_bbox_px")
+                norm_body_box = (
+                    (max(0, body_box[0]), max(0, body_box[1]), min(w, body_box[2]), min(h, body_box[3]))
+                    if body_box is not None
+                    else None
                 )
-                mivolo_face_bgr_crops.append(cv2.cvtColor(aligned_384_rgb, cv2.COLOR_RGB2BGR))
-                mivolo_body_bgr_crops.append(_crop_body_bgr(loaded.rgb_array, cand.get("body_bbox_px")))
+                other_bodies = [pb for pb in all_body_boxes if pb != norm_body_box]
+                face_candidate_indices.append(idx)
+                mivolo_face_bgr_crops.append(_crop_mivolo_face_bgr(loaded.rgb_array, box))
+                mivolo_body_bgr_crops.append(
+                    _crop_body_bgr(
+                        loaded.rgb_array,
+                        norm_body_box,
+                        all_face_boxes=all_face_boxes,
+                        other_body_boxes=other_bodies,
+                    )
+                )
 
         # Primary SOTA age estimator: MiVOLO v2 (face + body, ~115 MB, adaptive Flip TTA)
         mivolo_ages = self._try_mivolo_age_batch(mivolo_face_bgr_crops, mivolo_body_bgr_crops)

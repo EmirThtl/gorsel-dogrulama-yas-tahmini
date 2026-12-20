@@ -26,6 +26,7 @@ from backend.services.ai_and_people_service import (
     _average_tta_ages,
     _build_hf_inspection_views,
     _crop_body_bgr,
+    _crop_mivolo_face_bgr,
     _crop_padded_face_pil,
     _expected_age_from_fairface_logits,
     _extract_ai_probability_from_logits,
@@ -550,18 +551,39 @@ def test_eye_alignment_and_hybrid_age_fusion() -> None:
 
 
 def test_mivolo_v2_crop_output_and_tta_averaging() -> None:
-    """White-Box: verify MiVOLO v2 BGR body crop, age tensor unpacking, and Flip TTA averaging."""
+    """White-Box: verify official MiVOLO tight face crop, face/neighbor body masking, and TTA."""
     import numpy as np
 
-    rgb = np.zeros((300, 200, 3), dtype=np.uint8)
-    rgb[:, :, 0] = 210  # R=210, G=0, B=0
-    body_bgr = _crop_body_bgr(rgb, (20, 40, 180, 280))
+    rgb = np.full((300, 200, 3), 80, dtype=np.uint8)
+    rgb[:, :, 0] = 210  # R=210, G=80, B=80
+
+    # 1. Official tight face crop (BGR)
+    face_bgr = _crop_mivolo_face_bgr(rgb, (60, 50, 120, 120))
+    assert int(face_bgr[0, 0, 2]) == 210 and int(face_bgr[0, 0, 0]) == 80
+    assert 60 <= face_bgr.shape[1] <= 70 and 70 <= face_bgr.shape[0] <= 82
+
+    # 2. Body crop masks out person's own face to 0 (black) while keeping body pixels
+    body_bgr = _crop_body_bgr(
+        rgb,
+        (20, 40, 180, 280),
+        all_face_boxes=[(70, 50, 120, 110)],
+        other_body_boxes=[],
+    )
     assert body_bgr is not None
     assert body_bgr.shape == (240, 160, 3)
-    # RGB->BGR swap verified (Red moves to channel index 2)
-    assert int(body_bgr[0, 0, 2]) == 210 and int(body_bgr[0, 0, 0]) == 0
+    assert int(body_bgr[20, 60, 2]) == 0  # Masked face region is black
+    assert int(body_bgr[180, 80, 2]) == 210  # Unmasked torso stays intact (BGR Red channel)
+
+    # 3. Heavily occluded body (>60% masked by overlapping neighbor) returns None (face-only fallback)
+    occluded = _crop_body_bgr(
+        rgb,
+        (20, 40, 180, 280),
+        all_face_boxes=[],
+        other_body_boxes=[(30, 45, 175, 275)],
+    )
+    assert occluded is None
     assert _crop_body_bgr(rgb, None) is None
-    assert _crop_body_bgr(rgb, (10, 10, 18, 18)) is None
+    assert _crop_body_bgr(rgb, (10, 10, 45, 45)) is None  # < 50px MIN_PERSON_SIZE
 
     assert _extract_mivolo_ages([[24.34], [41.82]]) == [24.3, 41.8]
     assert _extract_mivolo_ages([22.5, 99.0, -2.0]) == [22.5, 85.0, 1.0]
@@ -569,5 +591,4 @@ def test_mivolo_v2_crop_output_and_tta_averaging() -> None:
 
     tta_avg = _average_tta_ages([23.4, 41.0], [24.2, 42.6])
     assert tta_avg == [23.8, 41.8]
-    # Deterministic identical inputs produce exact identical output
     assert _average_tta_ages([23.4], [24.2]) == _average_tta_ages([23.4], [24.2])
