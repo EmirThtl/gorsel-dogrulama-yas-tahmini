@@ -35,13 +35,18 @@
       return ["—"];
     }
     if (persons.length <= 2) {
-      return persons.map((p) => {
-        const ageStr = p.age !== null && p.age !== undefined ? `~${Math.round(p.age)} Yaş` : "Yüz Yok";
-        return `Kişi ${p.index}: ${ageStr}`;
-      });
+      return persons.map((p) => `Kişi ${p.index}: ${VV.formatAgeRange(p, false)}`);
     }
-    const valid = persons.filter((p) => p.age !== null && p.age !== undefined).map((p) => `~${Math.round(p.age)}`);
-    return [valid.length > 0 ? `${valid.join(", ")} Yaş` : "—"];
+    const valid = persons.filter((p) => p.faceDetected !== false && p.age !== null && p.age !== undefined);
+    if (valid.length === 0) {
+      return ["—"];
+    }
+    if (valid.length <= 4) {
+      return [`${valid.map((p) => VV.formatAgeRange(p, true)).join(", ")} Yaş`];
+    }
+    const mins = valid.map((p) => (p.ageMin !== null && p.ageMin !== undefined ? p.ageMin : Math.max(1, Math.round(p.age) - 3)));
+    const maxs = valid.map((p) => (p.ageMax !== null && p.ageMax !== undefined ? p.ageMax : Math.round(p.age) + 3));
+    return [`${Math.min(...mins)} - ${Math.max(...maxs)} Yaş (${valid.length} yüz)`];
   }
 
   function renderPagination(totalItems, totalPages, pageSize) {

@@ -115,6 +115,9 @@ class PersonItemSchema(BaseModel):
     label: str
     group: str
     age: float | None
+    ageMin: int | None = None
+    ageMax: int | None = None
+    ageRange: str | None = None
     confidence: float
     faceDetected: bool
     bboxNorm: BBoxNormSchema

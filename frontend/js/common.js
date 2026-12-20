@@ -235,6 +235,24 @@
     return role === "admin" ? "Admin" : "Kullanıcı";
   }
 
+  function formatAgeRange(person, compact) {
+    if (!person || person.faceDetected === false || person.age === null || person.age === undefined) {
+      return compact ? "?" : "Yüz Yok";
+    }
+    let minAge = person.ageMin;
+    let maxAge = person.ageMax;
+    if (minAge === null || minAge === undefined || maxAge === null || maxAge === undefined) {
+      const rounded = Math.max(1, Math.round(Number(person.age)));
+      const margin = rounded <= 12 ? 2 : rounded <= 45 ? 3 : 5;
+      minAge = Math.max(1, rounded - margin);
+      maxAge = Math.min(100, rounded + margin);
+    }
+    if (compact) {
+      return `${minAge}-${maxAge}`;
+    }
+    return person.ageRange || `${minAge} - ${maxAge} Yaş`;
+  }
+
   function hydrateNavbar(profile, avatarUrl) {
     const navName = document.getElementById("nav-user-name");
     const navRole = document.getElementById("nav-user-role");
@@ -780,11 +798,11 @@
         drawFaceLandmarks(ctx, box, color);
       }
 
-      const agePart = person.age !== null && person.age !== undefined ? `~${Math.round(person.age)} Yaş` : "Yüz Yok";
+      const agePart = formatAgeRange(person, false);
       const conf = includeId ? Number(person.confidence).toFixed(1) : Math.round(person.confidence);
       let label;
       if (isCrowd && !includeId) {
-        const shortAge = person.age !== null && person.age !== undefined ? `~${Math.round(person.age)}Y` : "?";
+        const shortAge = formatAgeRange(person, true);
         label = `#${person.index}: ${shortAge}`;
       } else {
         const idSuffix = includeId ? ` (ID: #0${person.index})` : "";
@@ -1023,6 +1041,7 @@
     formatBytes,
     formatDateStamp,
     formatRoleLabel,
+    formatAgeRange,
     makeShortHash,
     delay,
     showToast,

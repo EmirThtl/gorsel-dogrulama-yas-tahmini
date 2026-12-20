@@ -168,7 +168,7 @@
       dom.peopleLines.appendChild(VV.createEl("p", "", "Görselde kişi tespit edilmedi."));
     } else {
       record.persons.forEach((p) => {
-        const ageText = p.age !== null && p.age !== undefined ? `~${Math.round(p.age)} Yaş` : "Yüz Yok";
+        const ageText = VV.formatAgeRange(p, false);
         dom.peopleLines.appendChild(VV.createEl("p", "", `Kişi ${p.index}: ${ageText} (${p.group})`));
       });
     }

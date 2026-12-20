@@ -21,7 +21,7 @@ from backend.schemas.api_schemas import (
     MetadataResultSchema,
     PersonItemSchema,
 )
-from backend.services.ai_and_people_service import AIForgeryAndPeopleService
+from backend.services.ai_and_people_service import AIForgeryAndPeopleService, compute_age_range
 from backend.services.classic_forgery_service import ClassicForgeryService
 from backend.services.image_loader_service import ImageLoaderService
 from backend.services.metadata_service import MetadataScannerService
@@ -110,23 +110,29 @@ class AnalysisOrchestrator:
             tags=tag_dtos,
         )
 
-        person_dtos = [
-            PersonItemSchema(
-                index=p.person_index,
-                label=p.person_label,
-                group=p.age_group,
-                age=float(p.estimated_age) if p.estimated_age is not None else None,
-                confidence=float(p.detection_confidence),
-                faceDetected=p.face_detected,
-                bboxNorm=BBoxNormSchema(
-                    x1=float(p.bbox_x1),
-                    y1=float(p.bbox_y1),
-                    x2=float(p.bbox_x2),
-                    y2=float(p.bbox_y2),
-                ),
+        person_dtos: list[PersonItemSchema] = []
+        for p in record.persons:
+            est_age = float(p.estimated_age) if p.estimated_age is not None else None
+            age_min, age_max, age_range = compute_age_range(est_age)
+            person_dtos.append(
+                PersonItemSchema(
+                    index=p.person_index,
+                    label=p.person_label,
+                    group=p.age_group,
+                    age=est_age,
+                    ageMin=age_min,
+                    ageMax=age_max,
+                    ageRange=age_range,
+                    confidence=float(p.detection_confidence),
+                    faceDetected=p.face_detected,
+                    bboxNorm=BBoxNormSchema(
+                        x1=float(p.bbox_x1),
+                        y1=float(p.bbox_y1),
+                        x2=float(p.bbox_x2),
+                        y2=float(p.bbox_y2),
+                    ),
+                )
             )
-            for p in record.persons
-        ]
 
         return AnalysisRecordResponse(
             id=record.report_code,

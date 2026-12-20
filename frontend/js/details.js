@@ -107,11 +107,11 @@
         thumb.src = rec.imageUrl;
         thumb.alt = p.label;
 
-        const ageText = p.age !== null && p.age !== undefined ? `~${Math.round(p.age)}` : "Yüz Yok";
+        const ageText = VV.formatAgeRange(p, false);
         const info = VV.createEl("div", "detail-person-info");
         info.append(
           VV.createEl("strong", "", `${p.label}: ${p.group}`),
-          VV.createEl("span", "", `Tahmini Yaş: ${ageText} (Güven: %${Number(p.confidence).toFixed(1)})`)
+          VV.createEl("span", "", `Tahmini Yaş Aralığı: ${ageText} (Güven: %${Number(p.confidence).toFixed(1)})`)
         );
         card.append(thumb, info);
         dom.peopleCards.appendChild(card);

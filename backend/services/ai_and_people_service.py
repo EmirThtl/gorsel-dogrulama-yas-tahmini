@@ -110,6 +110,22 @@ def _age_to_group(age: float | None) -> str:
     return "İleri Yaş"
 
 
+def compute_age_range(age: float | None) -> tuple[int | None, int | None, str | None]:
+    """Compute dynamic MAE-calibrated age interval (0-12: +-2, 13-45: +-3, 46+: +-5)."""
+    if age is None:
+        return None, None, None
+    rounded = max(1, int(round(float(age))))
+    if rounded <= 12:
+        margin = 2
+    elif rounded <= 45:
+        margin = 3
+    else:
+        margin = 5
+    age_min = max(1, rounded - margin)
+    age_max = min(100, rounded + margin)
+    return age_min, age_max, f"{age_min} - {age_max} Yaş"
+
+
 def _extract_ai_probability_from_logits(probs: list[float], id2label: dict[int, str]) -> float:
     """Extract AI-generated probability [0..1] dynamically from any HF binary classifier."""
     ai_prob = 0.0
@@ -1362,9 +1378,11 @@ class AIForgeryAndPeopleService:
 
         ages = [p.estimated_age for p in persons if p.estimated_age is not None]
         if ages:
-            min_a, max_a = int(round(min(ages))), int(round(max(ages)))
+            ranges = [compute_age_range(a) for a in ages]
+            min_a = min(r[0] for r in ranges if r[0] is not None)
+            max_a = max(r[1] for r in ranges if r[1] is not None)
             avg_a = sum(ages) / len(ages)
-            demographics = f"{_age_to_group(avg_a)} Grubu ({min_a}-{max_a} Yaş)"
+            demographics = f"{_age_to_group(avg_a)} Grubu ({min_a} - {max_a} Yaş)"
         else:
             demographics = "Görselde yaş tahmini yapılabilecek yüz tespit edilmedi."
 

@@ -36,6 +36,7 @@ from backend.services.ai_and_people_service import (
     _fuse_ensemble_decision,
     _fuse_hf_view_scores,
     _fuse_hybrid_age,
+    compute_age_range,
 )
 from backend.services.analysis_orchestrator import AnalysisOrchestrator
 from backend.services.auth_service import AuthService
@@ -603,3 +604,16 @@ def test_mivolo_v2_crop_output_and_tta_averaging() -> None:
     assert _calibrate_mivolo_age(50.4, -4.5) == 45.9
     assert _calibrate_mivolo_age(74.0, -4.5) >= 71.0
     assert _calibrate_mivolo_age(30.0, 0.0) == 30.0
+
+
+def test_dynamic_age_range_brackets() -> None:
+    """White-Box: verify dynamic MAE age interval brackets (0-12: +-2, 13-45: +-3, 46+: +-5)."""
+    assert compute_age_range(None) == (None, None, None)
+    assert compute_age_range(2.0) == (1, 4, "1 - 4 Yaş")
+    assert compute_age_range(8.1) == (6, 10, "6 - 10 Yaş")
+    assert compute_age_range(12.0) == (10, 14, "10 - 14 Yaş")
+    assert compute_age_range(13.0) == (10, 16, "10 - 16 Yaş")
+    assert compute_age_range(22.4) == (19, 25, "19 - 25 Yaş")
+    assert compute_age_range(45.0) == (42, 48, "42 - 48 Yaş")
+    assert compute_age_range(46.0) == (41, 51, "41 - 51 Yaş")
+    assert compute_age_range(57.2) == (52, 62, "52 - 62 Yaş")
