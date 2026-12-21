@@ -444,6 +444,73 @@ def _has_valid_face_landmarks(
     return (eye_y < nose_y < mouth_y) and (0.14 * fw <= eye_dist <= 0.88 * fw)
 
 
+def _is_plausible_face_patch(
+    rgb_array: np.ndarray,
+    box: tuple[int, int, int, int],
+    score: float,
+    ref_luma: float | None = None,
+) -> bool:
+    """Reject dark, low-contrast phantom detections (window reflections, shadows) below 0.84 conf."""
+    if score >= 0.84:
+        return True
+    h, w = rgb_array.shape[:2]
+    x1, y1 = max(0, int(box[0])), max(0, int(box[1]))
+    x2, y2 = min(w, int(box[2])), min(h, int(box[3]))
+    if x2 <= x1 + 4 or y2 <= y1 + 4:
+        return False
+
+    patch = rgb_array[y1:y2, x1:x2]
+    gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
+    mean_luma = float(np.mean(gray))
+    std_luma = float(np.std(gray))
+
+    # Reject dark, flat glass reflections / shadows (real night-photo faces score >=0.85 or std >=35)
+    if mean_luma < 65.0 and std_luma < 32.0:
+        return False
+    # Reject dim shadow/reflection blobs sitting behind bright primary subjects
+    if ref_luma is not None and ref_luma >= 105.0 and mean_luma < ref_luma * 0.52 and std_luma < 35.0:
+        return False
+    return True
+
+
+def _merge_multiscale_yunet_faces(
+    faces_960: list[tuple[int, int, int, int, float, list[tuple[float, float]]]],
+    faces_1440: list[tuple[int, int, int, int, float, list[tuple[float, float]]]] | None,
+    min_single_scale_score: float = 0.82,
+) -> list[tuple[int, int, int, int, float, list[tuple[float, float]]]]:
+    """Combine 960px and 1440px YuNet passes while dropping downscale-only mirages (<0.82)."""
+    if faces_1440 is None:
+        return list(faces_960)
+
+    merged: list[tuple[int, int, int, int, float, list[tuple[float, float]]]] = list(faces_1440)
+    boxes_1440 = [(f[0], f[1], f[2], f[3]) for f in faces_1440]
+    for cand in faces_960:
+        cbox = (cand[0], cand[1], cand[2], cand[3])
+        if float(cand[4]) >= min_single_scale_score or any(
+            _bbox_iou(cbox, b1440) >= 0.25 for b1440 in boxes_1440
+        ):
+            merged.append(cand)
+    return merged
+
+
+def _compute_reference_face_luma(
+    rgb_array: np.ndarray,
+    faces: list[tuple[int, int, int, int, float, list[tuple[float, float]]]],
+) -> float | None:
+    """Compute median grayscale luminance of high-confidence (>=0.88) scene faces."""
+    h, w = rgb_array.shape[:2]
+    lumas: list[float] = []
+    for fx1, fy1, fx2, fy2, score, _ in faces:
+        if score < 0.88:
+            continue
+        x1, y1 = max(0, fx1), max(0, fy1)
+        x2, y2 = min(w, fx2), min(h, fy2)
+        if x2 > x1 + 4 and y2 > y1 + 4:
+            gray = cv2.cvtColor(rgb_array[y1:y2, x1:x2], cv2.COLOR_RGB2GRAY)
+            lumas.append(float(np.mean(gray)))
+    return float(np.median(lumas)) if lumas else None
+
+
 def _compute_foreground_face_min_sizes(
     face_heights: list[int],
     img_w: int,
@@ -860,7 +927,7 @@ class AIForgeryAndPeopleService:
         try:
             bgr = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2BGR)
             h, w = bgr.shape[:2]
-            all_faces: list[tuple[int, int, int, int, float, list[tuple[float, float]]]] = []
+            scale_results: list[list[tuple[int, int, int, int, float, list[tuple[float, float]]]]] = []
 
             for max_side in (960.0, 1440.0):
                 scale = min(1.0, max_side / max(h, w))
@@ -872,11 +939,12 @@ class AIForgeryAndPeopleService:
                     model_path,
                     "",
                     (dw, dh),
-                    score_threshold=0.58,
+                    score_threshold=0.70,
                     nms_threshold=0.30,
                     top_k=60,
                 )
                 _, raw_faces = detector.detect(work)
+                pass_faces: list[tuple[int, int, int, int, float, list[tuple[float, float]]]] = []
                 if raw_faces is not None and len(raw_faces) > 0:
                     inv_scale = 1.0 / scale
                     for row in raw_faces:
@@ -895,11 +963,21 @@ class AIForgeryAndPeopleService:
                                 (float(row[12]) * inv_scale, float(row[13]) * inv_scale),
                             ]
                             if _has_valid_face_landmarks((x1, y1, x2, y2), lm5, score):
-                                all_faces.append((x1, y1, x2, y2, score, lm5))
+                                pass_faces.append((x1, y1, x2, y2, score, lm5))
+                scale_results.append(pass_faces)
                 if scale >= 1.0:
                     break
 
-            return _filter_foreground_faces(all_faces, w, h)  # type: ignore[return-value]
+            faces_960 = scale_results[0] if scale_results else []
+            faces_1440 = scale_results[1] if len(scale_results) > 1 else None
+            merged = _merge_multiscale_yunet_faces(faces_960, faces_1440)
+            ref_luma = _compute_reference_face_luma(rgb_array, merged)
+            plausible = [
+                f
+                for f in merged
+                if _is_plausible_face_patch(rgb_array, (f[0], f[1], f[2], f[3]), f[4], ref_luma=ref_luma)
+            ]
+            return _filter_foreground_faces(plausible, w, h)  # type: ignore[return-value]
         except Exception as exc:  # noqa: BLE001
             logger.warning("YuNet inference failed, falling back to Haar: %s", exc)
             return None
@@ -939,7 +1017,7 @@ class AIForgeryAndPeopleService:
                 model_path,
                 "",
                 (dw, dh),
-                score_threshold=0.52,
+                score_threshold=0.68,
                 nms_threshold=0.30,
                 top_k=5,
             )
@@ -1228,10 +1306,17 @@ class AIForgeryAndPeopleService:
                     unmatched_faces.append((fx1, fy1, fx2, fy2, fscore, lm5))
 
             # 1b. Keep valid unmatched faces (e.g. crowded group members YOLO missed) while dropping
+            #     low-confidence (<0.78 when YOLO is active) background/reflection phantoms and
             #     low-confidence (<0.85) false hits in the lower torso/hand zone of matched persons.
+            ref_luma = _compute_reference_face_luma(rgb_array, yunet_faces)
+            has_yolo_model = yolo_boxes is not None
             for fx1, fy1, fx2, fy2, fscore, lm5 in unmatched_faces:
                 fcx = (fx1 + fx2) / 2.0
                 fcy = (fy1 + fy2) / 2.0
+                if has_yolo_model and fscore < 0.78:
+                    continue
+                if not _is_plausible_face_patch(rgb_array, (fx1, fy1, fx2, fy2), fscore, ref_luma=ref_luma):
+                    continue
                 is_torso_false_hit = fscore < 0.85 and any(
                     mb[0] <= fcx <= mb[2] and (mb[1] + (mb[3] - mb[1]) * 0.45) <= fcy <= mb[3]
                     for mb in matched_body_boxes
@@ -1249,8 +1334,8 @@ class AIForgeryAndPeopleService:
                 )
 
             # 2. Stage-2 local ROI YuNet on unmatched YOLO boxes (upper 48% head region, 2x upscale)
-            #    while enforcing the exact same foreground face-size & landmark checks as Stage-1
-            #    so distant hallway/background passersby rejected in Stage-1 cannot leak back in.
+            #    while enforcing the exact same foreground face-size, landmark & patch checks as Stage-1
+            #    so distant hallway passersby and dark window reflections cannot leak back in.
             matched_face_boxes = [c["bbox_px"] for c in candidates if c["face_found"]]
             min_roi_face_h, min_roi_face_w = _compute_foreground_face_min_sizes(
                 [fb[3] - fb[1] for fb in matched_face_boxes], w, h
@@ -1261,6 +1346,14 @@ class AIForgeryAndPeopleService:
                         continue
                     cx1, cy1, cx2, cy2 = max(0, x1), max(0, y1), min(w, x2), min(h, y2)
                     bw, bh = cx2 - cx1, cy2 - cy1
+                    # Skip duplicate/overlapping YOLO body box that already encloses a matched face
+                    already_covers_face = any(
+                        cx1 <= (fb[0] + fb[2]) / 2.0 <= cx2
+                        and cy1 <= (fb[1] + fb[3]) / 2.0 <= cy1 + bh * 0.65
+                        for fb in matched_face_boxes
+                    )
+                    if already_covers_face:
+                        continue
                     if yconf >= 0.38 and bh >= max_body_h * 0.25:
                         roi_hit = self._detect_yunet_in_roi(rgb_array, (cx1, cy1, cx2, cy2))
                         if roi_hit is not None:
@@ -1271,6 +1364,7 @@ class AIForgeryAndPeopleService:
                                 rfh >= min_roi_face_h
                                 and rfw >= min_roi_face_w
                                 and _has_valid_face_landmarks(rbox, rlm5, rfscore)
+                                and _is_plausible_face_patch(rgb_array, rbox, rfscore, ref_luma=ref_luma)
                             )
                             if is_foreground_face and not any(_bbox_iou(rbox, fb) >= 0.40 for fb in matched_face_boxes):
                                 matched_face_boxes.append(rbox)
@@ -1291,7 +1385,7 @@ class AIForgeryAndPeopleService:
                     is_edge_sliver = cx1 <= int(w * 0.025) or cx2 >= int(w * 0.975)
                     if is_edge_sliver:
                         continue
-                    if yconf < 0.72 or bh < max_body_h * 0.50 or bw < w * 0.12:
+                    if yconf < 0.78 or bh < max_body_h * 0.50 or bw < w * 0.12:
                         continue
                     if any(_bbox_iou((cx1, cy1, cx2, cy2), mb) >= 0.55 for mb in matched_body_boxes):
                         continue

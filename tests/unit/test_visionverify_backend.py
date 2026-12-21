@@ -37,6 +37,8 @@ from backend.services.ai_and_people_service import (
     _fuse_hf_view_scores,
     _fuse_hybrid_age,
     _has_valid_face_landmarks,
+    _is_plausible_face_patch,
+    _merge_multiscale_yunet_faces,
     compute_age_range,
 )
 from backend.services.analysis_orchestrator import AnalysisOrchestrator
@@ -673,3 +675,52 @@ def test_exif_orientation_auto_transpose_and_hand_fp_guard() -> None:
     cands_hallway = svc._collect_foreground_candidates(hallway_rgb, hallway_yolos, hallway_stage1_faces)
     assert len(cands_hallway) == 1
     assert cands_hallway[0]["bbox_px"] == (510, 560, 658, 763)
+
+
+def test_reflection_phantom_multiscale_and_duplicate_body_guards() -> None:
+    """White-Box: block glass reflections, 960px-only mirages, low-conf unmatched & dup YOLO boxes."""
+    import numpy as np
+
+    valid_lm = [(130.0, 130.0), (170.0, 132.0), (150.0, 155.0), (136.0, 178.0), (164.0, 179.0)]
+
+    # 1. Multi-scale merge drops 960px-only mirage (<0.82) that vanishes at native 1440px
+    real_960 = (237, 360, 303, 447, 0.92, valid_lm)
+    mirage_960 = (309, 237, 349, 286, 0.74, valid_lm)
+    real_1440 = (235, 358, 304, 446, 0.93, valid_lm)
+    merged = _merge_multiscale_yunet_faces([real_960, mirage_960], [real_1440])
+    assert all(f[0] != 309 for f in merged)
+    assert len(merged) == 2  # both scales of real face kept for dedup
+
+    # Single-scale small images (faces_1440 is None) keep 960px pass untouched
+    assert len(_merge_multiscale_yunet_faces([real_960, mirage_960], None)) == 2
+
+    # 2. Dark/low-contrast window reflection patch rejected below 0.84; real night & bright faces kept
+    scene = np.full((600, 800, 3), 145, dtype=np.uint8)
+    rng = np.random.default_rng(7)
+    # Dark flat café glass reflection patch (mean ~52, std ~14)
+    scene[200:260, 300:350] = rng.integers(32, 72, size=(60, 50, 3), dtype=np.uint8)
+    # Well-lit real face patch (mean ~140, std ~48)
+    scene[300:380, 200:270] = rng.integers(60, 220, size=(80, 70, 3), dtype=np.uint8)
+    # Dark night face patch with high YuNet confidence (>=0.85)
+    scene[100:180, 500:570] = rng.integers(35, 110, size=(80, 70, 3), dtype=np.uint8)
+
+    assert _is_plausible_face_patch(scene, (300, 200, 350, 260), score=0.73, ref_luma=145.0) is False
+    assert _is_plausible_face_patch(scene, (200, 300, 270, 380), score=0.72, ref_luma=145.0) is True
+    assert _is_plausible_face_patch(scene, (500, 100, 570, 180), score=0.86, ref_luma=75.0) is True
+
+    # 3. Unmatched low-conf (<0.78) phantom dropped when YOLO active; high-conf crowd face kept;
+    #    duplicate overlapping YOLO body box covering an already-matched face is skipped.
+    svc = AIForgeryAndPeopleService(Settings(lightweight_mode=True))
+    yolo_boxes = [
+        (160, 250, 320, 580, 0.90),  # Primary body box matching real face #1
+        (120, 260, 300, 570, 0.82),  # Overlapping duplicate coat box covering face #1 (IoU < 0.55)
+    ]
+    yunet_faces = [
+        (200, 300, 270, 380, 0.93, valid_lm),  # Real face #1 (matches YOLO box 0)
+        (300, 200, 350, 260, 0.73, valid_lm),  # Unmatched low-conf window reflection -> DROP
+        (500, 300, 565, 380, 0.92, valid_lm),  # Unmatched high-conf crowd member -> KEEP
+    ]
+    cands = svc._collect_foreground_candidates(scene, yolo_boxes, yunet_faces)
+    assert len(cands) == 2
+    assert all(c["face_found"] for c in cands)
+    assert [c["bbox_px"][0] for c in cands] == [200, 500]
