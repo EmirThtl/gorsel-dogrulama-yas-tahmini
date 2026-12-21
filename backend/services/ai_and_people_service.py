@@ -422,6 +422,28 @@ def _bbox_iou(box_a: tuple[int, int, int, int], box_b: tuple[int, int, int, int]
     return inter / float(area_a + area_b - inter)
 
 
+def _has_valid_face_landmarks(
+    box: tuple[int, int, int, int],
+    landmarks_5pt: list[tuple[float, float]] | None,
+    score: float,
+) -> bool:
+    """Reject low-confidence false positives (hands/folds) whose 5 landmarks break face geometry."""
+    if score >= 0.85 or not landmarks_5pt or len(landmarks_5pt) < 5:
+        return True
+    fw = max(1.0, float(box[2] - box[0]))
+    re_x, re_y = landmarks_5pt[0]
+    le_x, le_y = landmarks_5pt[1]
+    _, nose_y = landmarks_5pt[2]
+    _, rm_y = landmarks_5pt[3]
+    _, lm_y = landmarks_5pt[4]
+
+    eye_y = (re_y + le_y) / 2.0
+    mouth_y = (rm_y + lm_y) / 2.0
+    eye_dist = math.hypot(le_x - re_x, le_y - re_y)
+    # Upright human face invariant: eyes above nose above mouth, plausible inter-ocular distance
+    return (eye_y < nose_y < mouth_y) and (0.14 * fw <= eye_dist <= 0.88 * fw)
+
+
 def _filter_foreground_faces(
     faces: list[tuple[Any, ...]],
     img_w: int,
@@ -855,7 +877,8 @@ class AIForgeryAndPeopleService:
                                 (float(row[10]) * inv_scale, float(row[11]) * inv_scale),
                                 (float(row[12]) * inv_scale, float(row[13]) * inv_scale),
                             ]
-                            all_faces.append((x1, y1, x2, y2, score, lm5))
+                            if _has_valid_face_landmarks((x1, y1, x2, y2), lm5, score):
+                                all_faces.append((x1, y1, x2, y2, score, lm5))
                 if scale >= 1.0:
                     break
 
@@ -1153,8 +1176,9 @@ class AIForgeryAndPeopleService:
             matched_body_boxes: list[tuple[int, int, int, int]] = []
             max_body_h = max((b[3] - b[1] for b in (yolo_boxes or [])), default=h)
 
-            # 1. Every verified foreground YuNet face becomes a clean 1-to-1 subject (no duplicate faces)
-            for fx1, fy1, fx2, fy2, fscore, lm5 in yunet_faces:
+            # 1. Match highest-confidence foreground YuNet faces 1-to-1 to YOLO body boxes first
+            unmatched_faces: list[tuple[int, int, int, int, float, list[tuple[float, float]]]] = []
+            for fx1, fy1, fx2, fy2, fscore, lm5 in sorted(yunet_faces, key=lambda f: f[4], reverse=True):
                 fcx = (fx1 + fx2) / 2.0
                 fcy = (fy1 + fy2) / 2.0
                 best_yidx: int | None = None
@@ -1169,22 +1193,40 @@ class AIForgeryAndPeopleService:
                             best_yidx = yidx
                             best_yscore = yconf
 
-                body_box_matched: tuple[int, int, int, int] | None = None
                 if best_yidx is not None and yolo_boxes is not None:
                     used_yolo.add(best_yidx)
                     bx1, by1, bx2, by2, yconf = yolo_boxes[best_yidx]
                     body_box_matched = (bx1, by1, bx2, by2)
                     matched_body_boxes.append(body_box_matched)
-                    conf_pct = round(max(yconf, fscore) * 100.0, 1)
+                    candidates.append(
+                        {
+                            "conf": round(max(yconf, fscore) * 100.0, 1),
+                            "face_found": True,
+                            "bbox_px": (fx1, fy1, fx2, fy2),
+                            "body_bbox_px": body_box_matched,
+                            "landmarks_5pt": lm5,
+                        }
+                    )
                 else:
-                    conf_pct = round(fscore * 100.0, 1)
+                    unmatched_faces.append((fx1, fy1, fx2, fy2, fscore, lm5))
 
+            # 1b. Keep valid unmatched faces (e.g. crowded group members YOLO missed) while dropping
+            #     low-confidence (<0.85) false hits in the lower torso/hand zone of matched persons.
+            for fx1, fy1, fx2, fy2, fscore, lm5 in unmatched_faces:
+                fcx = (fx1 + fx2) / 2.0
+                fcy = (fy1 + fy2) / 2.0
+                is_torso_false_hit = fscore < 0.85 and any(
+                    mb[0] <= fcx <= mb[2] and (mb[1] + (mb[3] - mb[1]) * 0.45) <= fcy <= mb[3]
+                    for mb in matched_body_boxes
+                )
+                if is_torso_false_hit:
+                    continue
                 candidates.append(
                     {
-                        "conf": conf_pct,
+                        "conf": round(fscore * 100.0, 1),
                         "face_found": True,
                         "bbox_px": (fx1, fy1, fx2, fy2),
-                        "body_bbox_px": body_box_matched,
+                        "body_bbox_px": None,
                         "landmarks_5pt": lm5,
                     }
                 )

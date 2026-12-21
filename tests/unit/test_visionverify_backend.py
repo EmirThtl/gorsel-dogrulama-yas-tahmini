@@ -36,6 +36,7 @@ from backend.services.ai_and_people_service import (
     _fuse_ensemble_decision,
     _fuse_hf_view_scores,
     _fuse_hybrid_age,
+    _has_valid_face_landmarks,
     compute_age_range,
 )
 from backend.services.analysis_orchestrator import AnalysisOrchestrator
@@ -617,3 +618,45 @@ def test_dynamic_age_range_brackets() -> None:
     assert compute_age_range(45.0) == (42, 48, "42 - 48 Yaş")
     assert compute_age_range(46.0) == (41, 51, "41 - 51 Yaş")
     assert compute_age_range(57.2) == (52, 62, "52 - 62 Yaş")
+
+
+def test_exif_orientation_auto_transpose_and_hand_fp_guard() -> None:
+    """White-Box: iPhone EXIF Orientation=6 rotates upright while keeping raw EXIF; hand FPs blocked."""
+    import numpy as np
+
+    # 1. Create 320x200 landscape JPEG with EXIF Orientation=6 (Rotate 90 CW -> 200x320 portrait)
+    img = Image.new("RGB", (320, 200), color=(40, 80, 120))
+    exif = img.getexif()
+    exif[274] = 6  # Orientation tag = 6
+    exif[271] = "Apple"
+    exif[272] = "iPhone 15"
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", exif=exif)
+
+    loaded = ImageLoaderService().load("IMG_5678.jpeg", buf.getvalue())
+    assert loaded.width == 200
+    assert loaded.height == 320
+    assert loaded.rgb_array.shape == (320, 200, 3)
+
+    # Original raw_bytes still preserve EXIF camera info
+    meta = MetadataScannerService().scan(loaded)
+    assert meta.has_exif is True
+    assert "iPhone 15" in meta.camera_device
+
+    # 2. Landmark geometry guard accepts upright faces and rejects inverted low-conf non-faces
+    valid_lm = [(130.0, 130.0), (170.0, 132.0), (150.0, 155.0), (136.0, 178.0), (164.0, 179.0)]
+    inverted_lm = [(130.0, 180.0), (170.0, 178.0), (150.0, 155.0), (136.0, 130.0), (164.0, 132.0)]
+    assert _has_valid_face_landmarks((100, 100, 200, 200), valid_lm, 0.70) is True
+    assert _has_valid_face_landmarks((100, 100, 200, 200), inverted_lm, 0.72) is False
+
+    # 3. Hand false positive inside lower torso of matched person is dropped even if left of face
+    svc = AIForgeryAndPeopleService(Settings(lightweight_mode=True))
+    dummy_rgb = np.zeros((600, 400, 3), dtype=np.uint8)
+    yolo_boxes = [(80, 120, 320, 560, 0.92)]
+    yunet_faces = [
+        (95, 390, 165, 460, 0.72, valid_lm),  # Hand in lower torso (to the left of face!)
+        (150, 140, 250, 260, 0.94, valid_lm),  # Real face in head zone
+    ]
+    cands = svc._collect_foreground_candidates(dummy_rgb, yolo_boxes, yunet_faces)
+    assert len(cands) == 1
+    assert cands[0]["bbox_px"] == (150, 140, 250, 260)

@@ -5,7 +5,7 @@ import hashlib
 import io
 
 import numpy as np
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from backend.core.config import Settings, get_settings
 from backend.core.exceptions import ImageTooLargeError, UnsupportedImageError
@@ -76,7 +76,9 @@ class ImageLoaderService:
         try:
             with Image.open(io.BytesIO(raw_bytes)) as img:
                 img.seek(0)
-                rgb_image = img.convert("RGB")
+                # Normalize EXIF Orientation (e.g. iPhone Orientation=6) while keeping raw_bytes intact for EXIF scan
+                oriented = ImageOps.exif_transpose(img)
+                rgb_image = oriented.convert("RGB")
                 width, height = rgb_image.size
                 rgb_array = np.asarray(rgb_image, dtype=np.uint8)
         except (UnidentifiedImageError, OSError, ValueError) as exc:
