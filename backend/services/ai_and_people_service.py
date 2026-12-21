@@ -444,6 +444,31 @@ def _has_valid_face_landmarks(
     return (eye_y < nose_y < mouth_y) and (0.14 * fw <= eye_dist <= 0.88 * fw)
 
 
+def _compute_foreground_face_min_sizes(
+    face_heights: list[int],
+    img_w: int,
+    img_h: int,
+    min_rel_height: float = 0.36,
+    min_norm_height: float = 0.018,
+) -> tuple[float, float]:
+    """Compute scene-aware minimum (height_px, width_px) for foreground faces."""
+    min_px_w = max(16.0, img_w * 0.014)
+    if not face_heights:
+        return max(18.0, img_h * min_norm_height), min_px_w
+
+    heights = sorted(face_heights, reverse=True)
+    ref_base = heights[1] if len(heights) >= 3 else heights[0]
+    near_ref_count = sum(1 for fh in heights if fh >= 0.48 * ref_base)
+    is_group_scene = near_ref_count >= 4
+
+    if is_group_scene:
+        median_h = float(np.median(heights))
+        min_px_h = max(18.0, median_h * 0.35, img_h * min_norm_height)
+    else:
+        min_px_h = max(18.0, ref_base * min_rel_height, img_h * min_norm_height)
+    return min_px_h, min_px_w
+
+
 def _filter_foreground_faces(
     faces: list[tuple[Any, ...]],
     img_w: int,
@@ -464,19 +489,11 @@ def _filter_foreground_faces(
             continue
         deduped.append(cand)
 
-    # 2. Selfie-safe scene classification: use the 2nd-largest face (heights[1]) when 3+ faces exist
-    #    so a single close-up selfie taker does NOT erase the entire group standing 2m behind them!
-    heights = sorted((int(f[3]) - int(f[1]) for f in deduped), reverse=True)
-    ref_base = heights[1] if len(heights) >= 3 else heights[0]
-    near_ref_count = sum(1 for fh in heights if fh >= 0.48 * ref_base)
-    is_group_scene = near_ref_count >= 4
-
-    if is_group_scene:
-        median_h = float(np.median(heights))
-        min_px_h = max(18.0, median_h * 0.35, img_h * min_norm_height)
-    else:
-        min_px_h = max(18.0, ref_base * min_rel_height, img_h * min_norm_height)
-    min_px_w = max(16.0, img_w * 0.014)
+    # 2. Scene-aware foreground cutoff (shared with Stage-2 ROI YuNet so bystanders cannot leak back)
+    heights = [int(f[3]) - int(f[1]) for f in deduped]
+    min_px_h, min_px_w = _compute_foreground_face_min_sizes(
+        heights, img_w, img_h, min_rel_height=min_rel_height, min_norm_height=min_norm_height
+    )
 
     kept = [
         f
@@ -1232,8 +1249,12 @@ class AIForgeryAndPeopleService:
                 )
 
             # 2. Stage-2 local ROI YuNet on unmatched YOLO boxes (upper 48% head region, 2x upscale)
-            #    so visible faces in crowded groups never remain "Yüz Yok".
+            #    while enforcing the exact same foreground face-size & landmark checks as Stage-1
+            #    so distant hallway/background passersby rejected in Stage-1 cannot leak back in.
             matched_face_boxes = [c["bbox_px"] for c in candidates if c["face_found"]]
+            min_roi_face_h, min_roi_face_w = _compute_foreground_face_min_sizes(
+                [fb[3] - fb[1] for fb in matched_face_boxes], w, h
+            )
             if yolo_boxes:
                 for yidx, (x1, y1, x2, y2, yconf) in enumerate(yolo_boxes):
                     if yidx in used_yolo:
@@ -1245,7 +1266,13 @@ class AIForgeryAndPeopleService:
                         if roi_hit is not None:
                             rfx1, rfy1, rfx2, rfy2, rfscore, rlm5 = roi_hit
                             rbox = (rfx1, rfy1, rfx2, rfy2)
-                            if not any(_bbox_iou(rbox, fb) >= 0.40 for fb in matched_face_boxes):
+                            rfw, rfh = rfx2 - rfx1, rfy2 - rfy1
+                            is_foreground_face = (
+                                rfh >= min_roi_face_h
+                                and rfw >= min_roi_face_w
+                                and _has_valid_face_landmarks(rbox, rlm5, rfscore)
+                            )
+                            if is_foreground_face and not any(_bbox_iou(rbox, fb) >= 0.40 for fb in matched_face_boxes):
                                 matched_face_boxes.append(rbox)
                                 matched_body_boxes.append((cx1, cy1, cx2, cy2))
                                 used_yolo.add(yidx)

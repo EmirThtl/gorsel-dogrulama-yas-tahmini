@@ -660,3 +660,16 @@ def test_exif_orientation_auto_transpose_and_hand_fp_guard() -> None:
     cands = svc._collect_foreground_candidates(dummy_rgb, yolo_boxes, yunet_faces)
     assert len(cands) == 1
     assert cands[0]["bbox_px"] == (150, 140, 250, 260)
+
+    # 4. Stage-2 ROI YuNet cannot re-introduce tiny distant hallway bystander (denemee.jpeg regression)
+    hallway_rgb = np.zeros((1600, 1200, 3), dtype=np.uint8)
+    hallway_yolos = [
+        (160, 740, 260, 1080, 0.82),  # Distant hallway person (28% of foreground body height)
+        (360, 520, 980, 1520, 0.94),  # Main seated foreground person
+    ]
+    hallway_stage1_faces = [(510, 560, 658, 763, 0.94, valid_lm)]  # 203px tall main face
+    # Simulate Stage-2 ROI returning the 22px hallway face rejected in Stage-1
+    svc._detect_yunet_in_roi = lambda _rgb, _box: (190, 760, 209, 782, 0.82, valid_lm)  # type: ignore[method-assign]
+    cands_hallway = svc._collect_foreground_candidates(hallway_rgb, hallway_yolos, hallway_stage1_faces)
+    assert len(cands_hallway) == 1
+    assert cands_hallway[0]["bbox_px"] == (510, 560, 658, 763)
