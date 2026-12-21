@@ -26,10 +26,6 @@
       pwdCurrent: "pwd-current",
       pwdNew: "pwd-new",
       pwdConfirm: "pwd-confirm",
-      engineForm: "settings-engine-form",
-      hardware: "pref-hardware",
-      confidence: "pref-confidence",
-      confidenceVal: "pref-confidence-val",
     };
     Object.entries(ids).forEach(([k, id]) => {
       dom[k] = document.getElementById(id);
@@ -54,9 +50,6 @@
     dom.saveHistory.checked = Boolean(prefs.save_history);
     dom.emailAlerts.checked = Boolean(prefs.email_notifications);
     dom.defaultMode.value = prefs.default_analysis_mode || "standard";
-    dom.hardware.value = prefs.hardware_policy || "auto";
-    dom.confidence.value = String(prefs.min_person_confidence ?? 35);
-    dom.confidenceVal.textContent = `%${prefs.min_person_confidence ?? 35}`;
   }
 
   function switchTab(tabName) {
@@ -140,26 +133,6 @@
         if (submitBtn) {
           submitBtn.disabled = false;
         }
-      }
-    });
-
-    dom.confidence.addEventListener("input", () => {
-      dom.confidenceVal.textContent = `%${dom.confidence.value}`;
-    });
-
-    dom.engineForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      try {
-        const updatedPrefs = await VV.auth.updateEnginePrefs(
-          authCtx.user.id,
-          dom.hardware.value,
-          Number(dom.confidence.value)
-        );
-        authCtx.preferences = updatedPrefs;
-        hydrateForm(authCtx.profile, updatedPrefs);
-        VV.showToast("Model ve donanım tercihleri Supabase veritabanına kaydedildi.", "success");
-      } catch (err) {
-        VV.showToast(err.message || "Tercihler kaydedilemedi.", "error");
       }
     });
   });

@@ -102,10 +102,6 @@
             <span class="material-symbols-rounded" aria-hidden="true">lock</span>
             <span>Şifre Değiştir</span>
           </button>
-          <button type="button" class="settings-tab" data-settings-tab="preferences" role="tab" aria-selected="false">
-            <span class="material-symbols-rounded" aria-hidden="true">tune</span>
-            <span>Uygulama Tercihleri</span>
-          </button>
         </div>
 
         <form id="settings-account-form" class="settings-pane" data-settings-pane="account">
@@ -175,31 +171,12 @@
             <button type="submit" class="btn btn-emerald">Şifreyi Güncelle</button>
           </div>
         </form>
-
-        <form id="settings-engine-form" class="settings-pane hidden" data-settings-pane="preferences">
-          <h3 class="settings-section-title">Model &amp; Donanım Tercihleri</h3>
-          <div class="form-field">
-            <label for="pref-hardware">Çıkarım Cihazı Politikası</label>
-            <select id="pref-hardware" class="dark-input">
-              <option value="auto">Otomatik (RTX 3050 CUDA FP16 / Bulutta CPU)</option>
-              <option value="cuda">NVIDIA CUDA (FP16 - 4 GB VRAM Korumalı)</option>
-              <option value="cpu">Sadece CPU (Düşük Bellek Modu)</option>
-            </select>
-          </div>
-          <div class="form-field">
-            <label for="pref-confidence">Minimum Kişi Güven Eşiği: <strong id="pref-confidence-val" class="mono">%35</strong></label>
-            <input id="pref-confidence" type="range" min="20" max="85" value="35" class="range-slider">
-          </div>
-          <div class="settings-footer-actions">
-            <button type="submit" class="btn btn-emerald">Tercihleri Kaydet</button>
-          </div>
-        </form>
       </article>
     </section>
   </main>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js" defer></script>
-  <script src="./js/common.js?v=20261220d" defer></script>
-  <script src="./js/settings.js?v=20261220d" defer></script>
+  <script src="./js/common.js?v=20261221a" defer></script>
+  <script src="./js/settings.js?v=20261221a" defer></script>
 </body>
 </html>
