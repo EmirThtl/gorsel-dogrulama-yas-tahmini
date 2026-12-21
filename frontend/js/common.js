@@ -707,46 +707,67 @@
     });
   }
 
-  function boxesOverlap(a, b) {
-    return a.x < b.x + b.w + 4 && a.x + a.w + 4 > b.x && a.y < b.y + b.h + 4 && a.y + a.h + 4 > b.y;
+  function boxesOverlap(a, b, gap) {
+    const pad = gap ?? 3;
+    return a.x < b.x + b.w + pad && a.x + a.w + pad > b.x && a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
   }
 
-  function drawPillTag(ctx, text, x, y, fillHex, fontSize, placedRects) {
+  function drawPillTag(ctx, text, anchorBox, accentHex, fontSize, placedRects, faceObstacles) {
     ctx.save();
     ctx.font = `600 ${fontSize}px Inter, -apple-system, sans-serif`;
-    const padX = Math.round(fontSize * 0.56);
-    const padY = Math.round(fontSize * 0.34);
-    const w = ctx.measureText(text).width + padX * 2;
+    const padX = Math.round(fontSize * 0.50);
+    const padY = Math.round(fontSize * 0.30);
+    const w = Math.ceil(ctx.measureText(text).width) + padX * 2;
     const h = fontSize + padY * 2;
-    const safeX = Math.max(6, Math.min(x, ctx.canvas.width - w - 6));
-    let safeY = y - h - 6 >= 6 ? y - h - 6 : Math.min(ctx.canvas.height - h - 6, y + 6);
+    const centerX = Math.round((anchorBox.x1 + anchorBox.x2) / 2 - w / 2);
+    const safeX = Math.max(6, Math.min(centerX, ctx.canvas.width - w - 6));
+
+    // Candidate Y positions ordered by closeness to the person's own face (above, below, slight nudges)
+    const step = h + 3;
+    const candidatesY = [
+      anchorBox.y1 - h - 4,
+      anchorBox.y2 + 4,
+      anchorBox.y1 - h - 4 - step,
+      anchorBox.y2 + 4 + step,
+      anchorBox.y1 - h - 4 - step * 2,
+      anchorBox.y2 + 4 + step * 2,
+    ].filter((cy) => cy >= 6 && cy + h <= ctx.canvas.height - 6);
+
+    const others = (faceObstacles || []).filter((f) => f !== anchorBox);
+    let safeY = candidatesY[0] ?? Math.max(6, Math.min(anchorBox.y1 - h - 4, ctx.canvas.height - h - 6));
 
     if (Array.isArray(placedRects)) {
-      let attempts = 0;
-      while (attempts < 12 && placedRects.some((r) => boxesOverlap({ x: safeX, y: safeY, w, h }, r))) {
-        const direction = attempts % 2 === 0 ? -1 : 1;
-        const step = Math.ceil((attempts + 1) / 2) * (h + 4);
-        const candidateY = safeY + direction * step;
-        if (candidateY >= 6 && candidateY + h <= ctx.canvas.height - 6) {
-          safeY = candidateY;
-        }
-        attempts += 1;
+      const clearOfAll = candidatesY.find((cy) => {
+        const rect = { x: safeX, y: cy, w, h };
+        return (
+          !placedRects.some((r) => boxesOverlap(rect, r, 3)) &&
+          !others.some((f) => boxesOverlap(rect, { x: f.x1, y: f.y1, w: f.x2 - f.x1, h: f.y2 - f.y1 }, 2))
+        );
+      });
+      const clearOfPills = clearOfAll ?? candidatesY.find(
+        (cy) => !placedRects.some((r) => boxesOverlap({ x: safeX, y: cy, w, h }, r, 3))
+      );
+      if (clearOfPills !== undefined) {
+        safeY = clearOfPills;
       }
       placedRects.push({ x: safeX, y: safeY, w, h });
     }
 
-    ctx.fillStyle = fillHex;
+    ctx.fillStyle = "rgba(11, 15, 23, 0.86)";
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = Math.max(1.5, fontSize * 0.11);
     ctx.beginPath();
-    ctx.roundRect(safeX, safeY, w, h, 6);
+    ctx.roundRect(safeX, safeY, w, h, 5);
     ctx.fill();
+    ctx.stroke();
 
-    ctx.fillStyle = "#0B0F17";
+    ctx.fillStyle = "#F8FAFC";
     ctx.textBaseline = "middle";
     ctx.fillText(text, safeX + padX, safeY + h / 2 + 0.5);
     ctx.restore();
   }
 
-  function drawFaceLandmarks(ctx, box, color) {
+  function drawFaceLandmarks(ctx, box, color, compact) {
     const bw = box.x2 - box.x1;
     const bh = box.y2 - box.y1;
     const points = [
@@ -755,7 +776,8 @@
     ];
     ctx.save();
     ctx.fillStyle = color;
-    const r = Math.max(2, Math.round(Math.min(bw, bh) * 0.022));
+    ctx.globalAlpha = compact ? 0.65 : 0.9;
+    const r = Math.max(1.5, Math.round(Math.min(bw, bh) * (compact ? 0.016 : 0.022)));
     points.forEach(([rx, ry]) => {
       ctx.beginPath();
       ctx.arc(box.x1 + bw * rx, box.y1 + bh * ry, r, 0, Math.PI * 2);
@@ -764,52 +786,54 @@
     ctx.restore();
   }
 
-  function drawFacesLayer(ctx, record, includeId) {
+  function drawFacesLayer(ctx, record) {
     const w = ctx.canvas.width;
     const h = ctx.canvas.height;
     const persons = record.persons || [];
     const isCrowd = persons.length >= 6;
-    const fontScale = isCrowd ? 0.017 : 0.024;
-    const fontSize = Math.max(11, Math.round(Math.min(w, h) * fontScale));
-    const lineWidth = Math.max(2, Math.round(Math.min(w, h) * (isCrowd ? 0.0028 : 0.004)));
+    const fontScale = isCrowd ? 0.0135 : 0.021;
+    const fontSize = Math.max(10, Math.round(Math.min(w, h) * fontScale));
+    const lineWidth = Math.max(1.8, Math.round(Math.min(w, h) * (isCrowd ? 0.0024 : 0.0036)));
     const placedPills = [];
 
-    persons.forEach((person, idx) => {
-      const color = FACE_PALETTE[idx % FACE_PALETTE.length];
+    const boxes = persons.map((person) => {
       const b = person.bboxNorm;
-      const box = {
+      return {
         x1: Math.round(b.x1 * w),
         y1: Math.round(b.y1 * h),
         x2: Math.round(b.x2 * w),
         y2: Math.round(b.y2 * h),
       };
+    });
+
+    // Pass 1: draw all clean face frames and subtle landmarks first
+    persons.forEach((person, idx) => {
+      const color = FACE_PALETTE[idx % FACE_PALETTE.length];
+      const box = boxes[idx];
 
       ctx.save();
       ctx.strokeStyle = color;
       ctx.lineWidth = lineWidth;
-      ctx.fillStyle = `${color}1C`;
+      ctx.fillStyle = `${color}14`;
       ctx.beginPath();
-      ctx.roundRect(box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1, 8);
+      ctx.roundRect(box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1, 7);
       ctx.fill();
       ctx.stroke();
       ctx.restore();
 
       if (person.faceDetected !== false) {
-        drawFaceLandmarks(ctx, box, color);
+        drawFaceLandmarks(ctx, box, color, isCrowd);
       }
+    });
 
-      const agePart = formatAgeRange(person, false);
-      const conf = includeId ? Number(person.confidence).toFixed(1) : Math.round(person.confidence);
-      let label;
-      if (isCrowd && !includeId) {
-        const shortAge = formatAgeRange(person, true);
-        label = `#${person.index}: ${shortAge}`;
-      } else {
-        const idSuffix = includeId ? ` (ID: #0${person.index})` : "";
-        label = `Kişi ${person.index}: ${agePart} | Güven: %${conf}${idSuffix}`;
-      }
-      const labelY = includeId || isCrowd ? box.y1 : (idx % 2 === 0 ? box.y2 + 6 : box.y1);
-      drawPillTag(ctx, label, box.x1, labelY, color, fontSize, placedPills);
+    // Pass 2: draw compact Person + Age labels on top (no ID or confidence clutter)
+    persons.forEach((person, idx) => {
+      const color = FACE_PALETTE[idx % FACE_PALETTE.length];
+      const box = boxes[idx];
+      const label = isCrowd
+        ? `#${person.index} • ${formatAgeRange(person, true)}`
+        : `Kişi ${person.index} • ${formatAgeRange(person, false)}`;
+      drawPillTag(ctx, label, box, color, fontSize, placedPills, boxes);
     });
   }
 
