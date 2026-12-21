@@ -265,7 +265,7 @@
 
       const record = await VV.api.analyzeImage(
         pageState.pendingFile,
-        prefs.default_analysis_mode || "standard",
+        "standard",
         prefs.save_history !== false
       );
 

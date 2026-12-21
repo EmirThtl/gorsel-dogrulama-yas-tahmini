@@ -18,10 +18,7 @@
       accountForm: "settings-account-form",
       fullname: "set-fullname",
       email: "set-email",
-      autoPdf: "pref-auto-pdf",
       saveHistory: "pref-save-history",
-      emailAlerts: "pref-email-alerts",
-      defaultMode: "pref-default-mode",
       passwordForm: "settings-password-form",
       pwdCurrent: "pwd-current",
       pwdNew: "pwd-new",
@@ -46,10 +43,7 @@
 
     dom.fullname.value = profile.full_name;
     dom.email.value = profile.email;
-    dom.autoPdf.checked = Boolean(prefs.auto_pdf_report);
     dom.saveHistory.checked = Boolean(prefs.save_history);
-    dom.emailAlerts.checked = Boolean(prefs.email_notifications);
-    dom.defaultMode.value = prefs.default_analysis_mode || "standard";
   }
 
   function switchTab(tabName) {
@@ -87,10 +81,7 @@
             email: dom.email.value.trim() || authCtx.profile.email,
           },
           {
-            auto_pdf_report: dom.autoPdf.checked,
             save_history: dom.saveHistory.checked,
-            email_notifications: dom.emailAlerts.checked,
-            default_analysis_mode: dom.defaultMode.value,
           }
         );
         authCtx.profile = res.profile;
