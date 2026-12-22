@@ -1,8 +1,8 @@
 "use strict";
 
 /**
- * VisionVerify AI — Protected Forensic Analysis Details Controller (details.html)
- * Connects live to GET https://api.emirthtl.me/api/analyses/{report_code}.
+ * VisionVerify AI — Korumalı Adli Analiz Detayları Denetleyicisi (details.html)
+ * GET https://api.emirthtl.me/api/analyses/{report_code} uç noktasına canlı bağlanır.
  */
 
 (function initDetailsPage(VV) {
@@ -50,7 +50,7 @@
       ? `Doğrulandı (%${rec.trustScore.toFixed(1)} Güven)`
       : `Şüpheli (%${rec.trustScore.toFixed(1)} Güven)`;
     dom.metaLine.textContent =
-      `Dosya: ${rec.filename} (${VV.formatBytes(rec.sizeBytes)}) • Tarih: ${rec.dateLabel} • SHA-256 Hash: ${rec.sha256} • Durum: ${statusText}`;
+      `Dosya: ${rec.filename} (${VV.formatBytes(rec.sizeBytes)}) • Tarih: ${rec.dateLabel} • SHA-256 Özeti: ${rec.sha256} • Durum: ${statusText}`;
 
     const facesFound = rec.persons.filter((p) => p.faceDetected !== false).length;
     dom.specStrip.replaceChildren();
@@ -89,7 +89,7 @@
     [
       ["Kamera / Cihaz:", rec.metadata.camera],
       ["Yazılım İzleri:", rec.metadata.software],
-      ["AI Tag / C2PA / XMP:", rec.metadata.aiTagDetail],
+      ["AI Etiketi / C2PA / XMP:", rec.metadata.aiTagDetail],
       ["Orijinal Çekim Tarihi:", rec.metadata.captureDate],
     ].forEach(([k, v]) => {
       const box = VV.createEl("div", "meta-kv-item");
@@ -117,7 +117,7 @@
         dom.peopleCards.appendChild(card);
       });
     }
-    dom.demographics.textContent = `Demographics: ${rec.demographics}`;
+    dom.demographics.textContent = `Demografik Özet: ${rec.demographics}`;
 
     VV.renderForensicCanvas(dom.canvas, rec, activeLayer, true);
   }
@@ -141,7 +141,7 @@
       }
       renderDetails(record);
     } catch (err) {
-      dom.summaryText.textContent = err.message || "Analiz detayı sunucudan alınamadı.";
+      dom.summaryText.textContent = VV.translateRuntimeError(err, "Analiz detayı sunucudan alınamadı.");
       VV.drawEmptyCanvas(dom.canvas, "API sunucusuna (api.emirthtl.me) bağlanılamadı");
     }
   }

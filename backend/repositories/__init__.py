@@ -1,1 +1,1 @@
-"""Data Access Layer repositories."""
+"""Veri Erişim Katmanı (Repository) sınıfları."""

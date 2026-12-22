@@ -1,1 +1,1 @@
-"""FastAPI route modules."""
+"""FastAPI uç nokta yönlendirici modülleri."""

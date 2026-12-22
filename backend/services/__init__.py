@@ -1,1 +1,1 @@
-"""Business Logic Layer services."""
+"""İş Mantığı Katmanı (Service) modülleri."""

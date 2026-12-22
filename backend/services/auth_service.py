@@ -1,4 +1,4 @@
-"""Authentication, user profile, and preference management service."""
+"""Kimlik doğrulama, kullanıcı profili ve tercih yönetimi servisi."""
 
 import uuid
 
@@ -19,7 +19,7 @@ from backend.schemas.api_schemas import (
 
 
 class AuthService:
-    """Business logic for login.html and settings.html backed by Supabase PostgreSQL."""
+    """Supabase PostgreSQL destekli login.html ve settings.html iş mantığı."""
 
     def __init__(self, user_repo: UserRepository) -> None:
         self._repo = user_repo

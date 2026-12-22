@@ -1,4 +1,4 @@
-"""SQLAlchemy 2.0 database engine supporting Supabase PostgreSQL and SQLite fallback."""
+"""Supabase PostgreSQL ve SQLite yedeğini destekleyen SQLAlchemy 2.0 veritabanı motoru."""
 
 from collections.abc import Generator
 from pathlib import Path
@@ -10,11 +10,11 @@ from backend.core.config import PROJECT_ROOT, get_settings
 
 
 class Base(DeclarativeBase):
-    """Declarative base for all 3NF ORM entities."""
+    """Tüm 3NF ORM varlıkları için temel deklaratif sınıf."""
 
 
 def normalize_database_url(raw_url: str) -> str:
-    """Normalize PostgreSQL URLs to psycopg v3 driver and resolve relative SQLite paths."""
+    """PostgreSQL URL'lerini psycopg v3 sürücüsüne uyarlar ve göreli SQLite yollarını çözümler."""
     url = raw_url.strip()
     if url.startswith("postgres://"):
         url = "postgresql+psycopg://" + url[len("postgres://") :]
@@ -39,7 +39,7 @@ def _enable_sqlite_foreign_keys(dbapi_connection: object, _record: object) -> No
 
 
 def build_engine(database_url: str | None = None) -> Engine:
-    """Construct a pooled SQLAlchemy engine suitable for Supabase or SQLite."""
+    """Supabase veya SQLite için uygun havuzlu bir SQLAlchemy motoru oluşturur."""
     url = normalize_database_url(database_url or get_settings().database_url)
     is_sqlite = url.startswith("sqlite")
     connect_args = {"check_same_thread": False} if is_sqlite else {}
@@ -59,7 +59,7 @@ _session_factory: sessionmaker[Session] | None = None
 
 
 def get_engine() -> Engine:
-    """Return lazily created global SQLAlchemy engine."""
+    """Gecikmeli olarak oluşturulan genel SQLAlchemy motorunu döndürür."""
     global _engine
     if _engine is None:
         _engine = build_engine()
@@ -67,7 +67,7 @@ def get_engine() -> Engine:
 
 
 def get_session_factory() -> sessionmaker[Session]:
-    """Return lazily created global session factory."""
+    """Gecikmeli olarak oluşturulan genel oturum fabrikasını döndürür."""
     global _session_factory
     if _session_factory is None:
         _session_factory = sessionmaker(
@@ -80,7 +80,7 @@ def get_session_factory() -> sessionmaker[Session]:
 
 
 def reset_engine_for_testing(engine: Engine | None = None) -> None:
-    """Override engine & session factory in unit tests."""
+    """Birim testlerinde veritabanı motoru ve oturum fabrikasını geçersiz kılar."""
     global _engine, _session_factory
     _engine = engine
     _session_factory = (
@@ -91,7 +91,7 @@ def reset_engine_for_testing(engine: Engine | None = None) -> None:
 
 
 def init_db(engine: Engine | None = None) -> None:
-    """Ensure tables exist when running against local SQLite (Supabase uses migrations)."""
+    """Yerel SQLite ile çalışırken tabloların oluşmasını sağlar (Supabase göç betiklerini kullanır)."""
     import backend.db.models  # noqa: F401
 
     target = engine or get_engine()
@@ -100,7 +100,7 @@ def init_db(engine: Engine | None = None) -> None:
 
 
 def get_db_session() -> Generator[Session, None, None]:
-    """FastAPI dependency providing a scoped SQLAlchemy session."""
+    """Kapsamlı bir SQLAlchemy oturumu sağlayan FastAPI bağımlılığı."""
     session = get_session_factory()()
     try:
         yield session

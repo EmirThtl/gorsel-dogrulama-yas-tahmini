@@ -1,4 +1,4 @@
-"""User Story 1: Image magic-bytes validation, decoding, SHA-256 hashing, and JPEG compression."""
+"""Kullanıcı Hikayesi 1: Görsel sihirli bayt (magic bytes) doğrulaması, çözümleme, SHA-256 özetleme ve JPEG sıkıştırma."""
 
 from dataclasses import dataclass
 import hashlib
@@ -20,7 +20,7 @@ _MAGIC_SIGNATURES: tuple[tuple[bytes, str], ...] = (
 
 @dataclass(frozen=True)
 class LoadedImage:
-    """Validated and decoded image payload passed across analysis services."""
+    """Analiz servisleri arasında aktarılan doğrulanmış ve çözümlenmiş görsel yükü."""
 
     filename: str
     file_format: str
@@ -35,14 +35,14 @@ class LoadedImage:
 
 
 class ImageLoaderService:
-    """Validates JPEG/PNG/GIF/WEBP uploads via magic bytes and extracts RGB arrays."""
+    """JPEG/PNG/GIF/WEBP yüklemelerini sihirli baytlarla doğrular ve RGB dizileri çıkarır."""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self._settings = settings or get_settings()
 
     @staticmethod
     def detect_format_by_magic(raw_bytes: bytes) -> str | None:
-        """Identify image container strictly from leading magic bytes."""
+        """Görsel kapsayıcı formatını yalnızca baştaki sihirli baytlardan belirler."""
         for signature, fmt in _MAGIC_SIGNATURES:
             if raw_bytes.startswith(signature):
                 return fmt
@@ -52,7 +52,7 @@ class ImageLoaderService:
 
     @staticmethod
     def _encode_preview_jpeg(rgb_image: Image.Image, max_side: int = 1280) -> bytes:
-        """Create a compact RGB JPEG byte buffer for Supabase Storage upload."""
+        """Supabase Storage yüklemesi için kompakt bir RGB JPEG bayt tamponu oluşturur."""
         copy = rgb_image.copy()
         copy.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
         buffer = io.BytesIO()
@@ -60,7 +60,7 @@ class ImageLoaderService:
         return buffer.getvalue()
 
     def load(self, filename: str, raw_bytes: bytes) -> LoadedImage:
-        """Validate size & magic bytes, decode first frame (GIF-safe), and compute SHA-256."""
+        """Boyut ve sihirli baytları doğrular, ilk kareyi çözümler (GIF güvenli) ve SHA-256 hesaplar."""
         if not raw_bytes:
             raise UnsupportedImageError("Boş dosya gönderildi.")
 
@@ -76,7 +76,7 @@ class ImageLoaderService:
         try:
             with Image.open(io.BytesIO(raw_bytes)) as img:
                 img.seek(0)
-                # Normalize EXIF Orientation (e.g. iPhone Orientation=6) while keeping raw_bytes intact for EXIF scan
+                # EXIF taraması için raw_bytes verisini koruyarak EXIF yönlendirmesini (örn. iPhone Orientation=6) normalleştir
                 oriented = ImageOps.exif_transpose(img)
                 rgb_image = oriented.convert("RGB")
                 width, height = rgb_image.size

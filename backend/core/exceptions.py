@@ -1,11 +1,11 @@
-"""Domain exceptions and standardized FastAPI JSON error handlers."""
+"""Alan (domain) istisnaları ve standartlaştırılmış FastAPI JSON hata işleyicileri."""
 
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
 
 class AppError(Exception):
-    """Base structured domain exception."""
+    """Temel yapılandırılmış alan (domain) istisnası."""
 
     def __init__(
         self,
@@ -20,35 +20,35 @@ class AppError(Exception):
 
 
 class AuthenticationError(AppError):
-    """Raised on invalid credentials or expired/missing tokens."""
+    """Geçersiz kimlik bilgileri veya süresi dolmuş/eksik belirteç durumunda fırlatılır."""
 
     def __init__(self, message: str = "Kimlik doğrulama başarısız.") -> None:
         super().__init__(message, status.HTTP_401_UNAUTHORIZED, "AUTHENTICATION_ERROR")
 
 
 class ConflictError(AppError):
-    """Raised on duplicate resources (e.g. already registered email)."""
+    """Yinelenen kaynaklarda (ör. zaten kayıtlı e-posta) fırlatılır."""
 
     def __init__(self, message: str = "Bu kayıt zaten mevcut.") -> None:
         super().__init__(message, status.HTTP_409_CONFLICT, "CONFLICT_ERROR")
 
 
 class NotFoundError(AppError):
-    """Raised when a requested entity cannot be found."""
+    """İstenen kayıt bulunamadığında fırlatılır."""
 
     def __init__(self, message: str = "İstenen kayıt bulunamadı.") -> None:
         super().__init__(message, status.HTTP_404_NOT_FOUND, "NOT_FOUND")
 
 
 class UnsupportedImageError(AppError):
-    """Raised when uploaded file bytes or format are invalid."""
+    """Yüklenen dosya baytları veya biçimi geçersiz olduğunda fırlatılır."""
 
     def __init__(self, message: str = "Desteklenmeyen veya bozuk görsel formatı.") -> None:
         super().__init__(message, status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_IMAGE")
 
 
 class ImageTooLargeError(AppError):
-    """Raised when uploaded image exceeds configured MB limit."""
+    """Yüklenen görsel yapılandırılmış MB sınırını aştığında fırlatılır."""
 
     def __init__(self, max_mb: int) -> None:
         super().__init__(
@@ -59,7 +59,7 @@ class ImageTooLargeError(AppError):
 
 
 def register_exception_handlers(app: FastAPI) -> None:
-    """Attach global domain error handlers to the FastAPI app."""
+    """Genel alan (domain) hata işleyicilerini FastAPI uygulamasına bağlar."""
 
     @app.exception_handler(AppError)
     async def handle_app_error(_request: Request, exc: AppError) -> JSONResponse:

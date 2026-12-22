@@ -1,4 +1,4 @@
-"""Facade orchestrating all 6 analysis services and Supabase PostgreSQL persistence."""
+"""6 analiz servisinin tamamını ve Supabase PostgreSQL kalıcılığını koordine eden cephe (facade) katmanı."""
 
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -29,7 +29,7 @@ from backend.services.storage_service import StorageService
 
 
 class AnalysisOrchestrator:
-    """Facade coordinating US-1..US-6 and mapping 3NF ORM rows to frontend DTOs."""
+    """US-1..US-6 akışlarını koordine eden ve 3NF ORM satırlarını ön yüz DTO'larına dönüştüren cephe sınıfı."""
 
     def __init__(self, repo: AnalysisRepository, settings: Settings | None = None) -> None:
         self._repo = repo
@@ -60,7 +60,7 @@ class AnalysisOrchestrator:
 
     @classmethod
     def to_response_dto(cls, record: Analysis) -> AnalysisRecordResponse:
-        """Convert a 3NF Analysis ORM graph into the exact JSON contract expected by frontend."""
+        """3NF Analysis ORM grafiğini ön yüzün beklediği kesin JSON sözleşmesine dönüştürür."""
         d = record.details
         short_hash = (
             f"{record.sha256_hash[:8]}...{record.sha256_hash[-8:]}"
@@ -168,7 +168,7 @@ class AnalysisOrchestrator:
         save_to_db: bool = True,
         min_confidence_pct: int | None = None,
     ) -> AnalysisRecordResponse:
-        """Run full 6-stage verification pipeline and persist to Supabase PostgreSQL."""
+        """6 aşamalı doğrulama hattının tamamını çalıştırır ve sonuçları Supabase PostgreSQL veritabanına kaydeder."""
         started = time.perf_counter()
 
         loaded = self._loader.load(filename, raw_bytes)
@@ -183,14 +183,14 @@ class AnalysisOrchestrator:
 
         elapsed_ms = int(round((time.perf_counter() - started) * 1000))
 
-        # Calibrated trust score: missing EXIF is treated as neutral/unverified (never boosts authenticity)
+        # Kalibre edilmiş güven skoru: eksik EXIF nötr/doğrulanmamış kabul edilir (gerçeklik skorunu asla artırmaz)
         ai_penalty = ai.ensemble_pct * 0.85
         classic_penalty = classic.copy_move_pct * 0.45
         tag_penalty = 30.0 if meta.has_ai_tags else 0.0
         missing_provenance_penalty = 10.0 if (not meta.has_exif and not meta.has_ai_tags) else 0.0
 
         raw_trust = 100.0 - ai_penalty - classic_penalty - tag_penalty - missing_provenance_penalty
-        # Without EXIF/camera provenance, cap maximum authenticity certainty at 78%
+        # EXIF/kamera köken bilgisi olmadan maksimum gerçeklik kesinliğini %78 ile sınırla
         max_cap = 99.0 if meta.has_exif else 78.0
         trust_score = round(max(2.0, min(max_cap, raw_trust)), 1)
 

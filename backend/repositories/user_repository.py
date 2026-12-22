@@ -1,4 +1,4 @@
-"""Data Access Layer for users and user_preferences tables."""
+"""users ve user_preferences tabloları için Veri Erişim Katmanı."""
 
 import uuid
 
@@ -9,7 +9,7 @@ from backend.db.models import User, UserPreference
 
 
 class UserRepository:
-    """Encapsulates persistence for User and UserPreference entities."""
+    """User ve UserPreference varlıklarının kalıcılık işlemlerini kapsüller."""
 
     def __init__(self, session: Session) -> None:
         self._session = session

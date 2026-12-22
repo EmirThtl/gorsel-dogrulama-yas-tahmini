@@ -1,1 +1,1 @@
-"""Presentation Layer: FastAPI routers and dependencies."""
+"""Sunum Katmanı: FastAPI yönlendiricileri ve bağımlılık enjeksiyonu."""

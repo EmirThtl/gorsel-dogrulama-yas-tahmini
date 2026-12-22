@@ -1,4 +1,4 @@
-"""Thread-safe Singleton AIModelManager with RTX 3050 4 GB VRAM & cloud CPU support."""
+"""RTX 3050 4 GB VRAM ve bulut CPU destekli iş parçacığı güvenli Singleton AIModelManager."""
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, nullcontext
@@ -9,7 +9,7 @@ from backend.core.config import Settings, get_settings
 
 
 def _import_torch() -> Any | None:
-    """Import PyTorch lazily when installed."""
+    """PyTorch kuruluysa gecikmeli (lazy) olarak içe aktarır."""
     try:
         import torch
 
@@ -19,7 +19,7 @@ def _import_torch() -> Any | None:
 
 
 class AIModelManager:
-    """Thread-safe Singleton holding AI models once in memory across requests."""
+    """İstekler boyunca yapay zekâ modellerini bellekte tek kez tutan iş parçacığı güvenli Singleton."""
 
     _instance: "AIModelManager | None" = None
     _singleton_lock = threading.RLock()
@@ -47,12 +47,12 @@ class AIModelManager:
 
     @classmethod
     def get_instance(cls, settings: Settings | None = None) -> "AIModelManager":
-        """Return the process-wide Singleton instance."""
+        """Süreç genelindeki tekil (Singleton) örneği döndürür."""
         return cls(settings=settings)
 
     @classmethod
     def reset_for_testing(cls) -> None:
-        """Reset Singleton state for isolated unit tests."""
+        """İzole birim testleri için Singleton durumunu sıfırlar."""
         with cls._singleton_lock:
             if cls._instance is not None:
                 cls._instance.release_all()
@@ -77,22 +77,22 @@ class AIModelManager:
 
     @property
     def device(self) -> str:
-        """Active compute device ('cuda' or 'cpu')."""
+        """Etkin hesaplama aygıtı ('cuda' veya 'cpu')."""
         return self._device
 
     @property
     def fp16_enabled(self) -> bool:
-        """Whether CUDA FP16 autocast is active."""
+        """CUDA FP16 otomatik hassasiyet (autocast) modunun etkin olup olmadığı."""
         return self._fp16_enabled
 
     @property
     def loaded_models(self) -> list[str]:
-        """Sorted identifiers of models currently resident in memory."""
+        """Şu anda bellekte yüklü olan modellerin sıralı kimlik listesi."""
         with self._load_lock:
             return sorted(self._models.keys())
 
     def get_or_load(self, key: str, loader: Callable[[], Any]) -> Any:
-        """Load model once under lock and cache it for subsequent requests."""
+        """Modeli kilit altında bir kez yükler ve sonraki istekler için önbelleğe alır."""
         if key in self._models:
             return self._models[key]
         with self._load_lock:
@@ -102,7 +102,7 @@ class AIModelManager:
 
     @contextmanager
     def inference_context(self) -> Generator[None, None, None]:
-        """Serialize inference with torch.inference_mode + optional FP16 autocast."""
+        """Çıkarımı torch.inference_mode ve isteğe bağlı FP16 autocast ile sıraya koyar."""
         torch = _import_torch()
         with self._inference_lock:
             if torch is None:
@@ -117,7 +117,7 @@ class AIModelManager:
                 yield
 
     def release_all(self) -> None:
-        """Unload cached models and clear CUDA cache if applicable."""
+        """Önbellekteki modelleri bellekten temizler ve uygunsa CUDA önbelleğini boşaltır."""
         with self._load_lock:
             self._models.clear()
         torch = _import_torch()
@@ -125,7 +125,7 @@ class AIModelManager:
             torch.cuda.empty_cache()
 
     def telemetry(self) -> dict[str, Any]:
-        """Return hardware and VRAM usage metrics for /api/health."""
+        """/api/health uç noktası için donanım ve VRAM kullanım metriklerini döndürür."""
         data: dict[str, Any] = {
             "active_device": self._device,
             "fp16_enabled": self._fp16_enabled,

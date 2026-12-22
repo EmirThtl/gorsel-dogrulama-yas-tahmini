@@ -1,4 +1,4 @@
-"""Password hashing (PBKDF2-SHA256) and signed JWT session token helpers."""
+"""Parola özetleme (PBKDF2-SHA256) ve imzalı JWT oturum belirteci yardımcıları."""
 
 import base64
 from datetime import datetime, timedelta, timezone
@@ -14,7 +14,7 @@ _PBKDF2_ITERATIONS = 310_000
 
 
 def hash_password(plain_password: str) -> str:
-    """Hash a plaintext password using salted PBKDF2-HMAC-SHA256."""
+    """Düz metin parolayı tuzlanmış PBKDF2-HMAC-SHA256 ile özetler."""
     salt = secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac(
         "sha256",
@@ -26,7 +26,7 @@ def hash_password(plain_password: str) -> str:
 
 
 def verify_password(plain_password: str, stored_hash: str) -> bool:
-    """Verify plaintext password against a stored PBKDF2-SHA256 hash in constant time."""
+    """Düz metin parolayı saklanan PBKDF2-SHA256 özetiyle sabit zamanda doğrular."""
     parts = stored_hash.split("$")
     if len(parts) != 4 or parts[0] != "pbkdf2_sha256":
         return False
@@ -52,7 +52,7 @@ def _b64url_decode(encoded: str) -> bytes:
 
 
 def create_access_token(user_id: str, email: str) -> str:
-    """Create an HS256-signed JWT access token without external binary dependencies."""
+    """Harici ikili bağımlılık olmadan HS256 imzalı bir JWT erişim belirteci oluşturur."""
     settings = get_settings()
     now = datetime.now(timezone.utc)
     exp = now + timedelta(minutes=settings.jwt_expire_minutes)
@@ -76,7 +76,7 @@ def create_access_token(user_id: str, email: str) -> str:
 
 
 def decode_access_token(token: str) -> dict[str, str | int]:
-    """Validate HS256 JWT signature and expiration, returning its payload."""
+    """HS256 JWT imzasını ve geçerlilik süresini doğrular, yükünü (payload) döndürür."""
     settings = get_settings()
     segments = token.split(".")
     if len(segments) != 3:

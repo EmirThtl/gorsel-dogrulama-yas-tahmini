@@ -1,4 +1,4 @@
-"""FastAPI dependencies supporting both Supabase Auth JWTs and local JWTs."""
+"""Hem Supabase Auth JWT'lerini hem de yerel JWT'leri destekleyen FastAPI bağımlılıkları."""
 
 import logging
 import uuid
@@ -27,12 +27,12 @@ def _extract_bearer_token(authorization: str | None) -> str | None:
 
 
 def _verify_supabase_token(token: str) -> dict | None:
-    """Validate a Supabase Auth access token against GoTrue /auth/v1/user."""
+    """Bir Supabase Auth erişim belirtecini GoTrue /auth/v1/user üzerinden doğrular."""
     settings = get_settings()
     base = settings.supabase_url.rstrip("/")
     api_key = settings.supabase_publishable_key.strip() or settings.supabase_service_role_key.strip()
     if not base or not api_key:
-        logger.warning("Supabase Auth verification skipped: SUPABASE_URL or API key is empty.")
+        logger.warning("Supabase Auth doğrulaması atlandı: SUPABASE_URL veya API anahtarı boş.")
         return None
 
     for attempt in range(2):
@@ -44,10 +44,10 @@ def _verify_supabase_token(token: str) -> dict | None:
                 )
                 if resp.status_code == 200:
                     return resp.json()
-                logger.warning("Supabase /auth/v1/user returned HTTP %s", resp.status_code)
+                logger.warning("Supabase /auth/v1/user HTTP %s döndürdü", resp.status_code)
                 return None
         except httpx.HTTPError as exc:
-            logger.warning("Supabase /auth/v1/user attempt %d failed: %s", attempt + 1, exc)
+            logger.warning("Supabase /auth/v1/user deneme %d başarısız oldu: %s", attempt + 1, exc)
     return None
 
 
@@ -84,12 +84,12 @@ def get_optional_current_user(
     authorization: str | None = Header(default=None),
     session: Session = Depends(get_db_session),
 ) -> User | None:
-    """Resolve authenticated User from local JWT or live Supabase Auth JWT."""
+    """Yerel JWT veya canlı Supabase Auth JWT üzerinden kimliği doğrulanmış kullanıcıyı çözümler."""
     token = _extract_bearer_token(authorization)
     if not token:
         return None
 
-    # 1. Try local JWT first (zero network latency for local/unit tests)
+    # 1. Önce yerel JWT'yi dene (yerel çalışma/birim testleri için sıfır ağ gecikmesi)
     try:
         payload = decode_access_token(token)
         sub = payload.get("sub")
@@ -98,7 +98,7 @@ def get_optional_current_user(
     except (AuthenticationError, ValueError):
         pass
 
-    # 2. Validate against live Supabase Auth (/auth/v1/user)
+    # 2. Canlı Supabase Auth (/auth/v1/user) üzerinden doğrula
     sb_user = _verify_supabase_token(token)
     if sb_user is not None:
         return _sync_supabase_user(session, sb_user)
@@ -109,7 +109,7 @@ def get_optional_current_user(
 def get_required_current_user(
     user: User | None = Depends(get_optional_current_user),
 ) -> User:
-    """Require a valid authenticated user."""
+    """Geçerli ve kimliği doğrulanmış bir kullanıcı gerektirir."""
     if user is None:
         raise AuthenticationError("Bu işlem için giriş yapmanız gerekiyor.")
     return user

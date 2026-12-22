@@ -1,4 +1,4 @@
-"""Supabase Storage uploader keeping binary image data completely out of PostgreSQL."""
+"""İkili görsel verilerini PostgreSQL dışında tamamen ayrı tutan Supabase Storage yükleyicisi."""
 
 import logging
 
@@ -10,21 +10,21 @@ logger = logging.getLogger(__name__)
 
 
 class StorageService:
-    """Uploads analyzed image previews to Supabase Storage and returns public URLs."""
+    """Analiz edilen görsel önizlemelerini Supabase Storage'a yükler ve herkese açık URL'leri döndürür."""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self._settings = settings or get_settings()
 
     @property
     def is_configured(self) -> bool:
-        """Return True when Supabase URL and service_role/secret key are configured."""
+        """Supabase URL ve service_role/gizli anahtarı yapılandırıldığında True döndürür."""
         return bool(
             self._settings.supabase_url.strip()
             and self._settings.supabase_service_role_key.strip()
         )
 
     def build_public_url(self, object_path: str) -> str:
-        """Construct the public HTTPS URL for a stored object."""
+        """Depolanan bir nesne için herkese açık HTTPS URL'sini oluşturur."""
         base = self._settings.supabase_url.rstrip("/")
         bucket = self._settings.supabase_storage_bucket.strip("/")
         clean_path = object_path.lstrip("/")
@@ -37,10 +37,10 @@ class StorageService:
         object_path: str,
         content_type: str = "image/jpeg",
     ) -> str:
-        """Upload image bytes to Supabase Storage and return the stored URL/path."""
+        """Görsel baytlarını Supabase Storage'a yükler ve depolanan URL/yolu döndürür."""
         if not self.is_configured:
             logger.warning(
-                "SUPABASE_SERVICE_ROLE_KEY not configured; returning virtual path for %s.",
+                "SUPABASE_SERVICE_ROLE_KEY yapılandırılmadı; %s için sanal yol döndürülüyor.",
                 object_path,
             )
             return f"storage://{self._settings.supabase_storage_bucket}/{object_path}"

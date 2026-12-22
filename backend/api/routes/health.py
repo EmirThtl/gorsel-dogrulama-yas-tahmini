@@ -1,4 +1,4 @@
-"""Health check, Supabase DB connectivity, and hardware telemetry endpoint."""
+"""Sağlık kontrolü, Supabase veritabanı bağlantısı ve donanım telemetrisi uç noktası."""
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import text
@@ -9,12 +9,12 @@ from backend.core.model_manager import AIModelManager
 from backend.db.database import get_db_session
 from backend.schemas.api_schemas import HealthResponse
 
-router = APIRouter(prefix="/api", tags=["Health"])
+router = APIRouter(prefix="/api", tags=["Sağlık"])
 
 
 @router.get("/health", response_model=HealthResponse)
 def get_health(session: Session = Depends(get_db_session)) -> HealthResponse:
-    """Verify database connectivity and expose GPU/CPU telemetry."""
+    """Veritabanı bağlantısını doğrular ve GPU/CPU telemetrisini sunar."""
     settings = get_settings()
     manager = AIModelManager.get_instance(settings)
 

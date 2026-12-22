@@ -1,4 +1,4 @@
-"""Authentication, user profile, and settings endpoints (login.html & settings.html)."""
+"""Kimlik doğrulama, kullanıcı profili ve ayar uç noktaları (login.html ve settings.html)."""
 
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
@@ -18,7 +18,7 @@ from backend.schemas.api_schemas import (
 )
 from backend.services.auth_service import AuthService
 
-router = APIRouter(prefix="/api", tags=["Auth & Settings"])
+router = APIRouter(prefix="/api", tags=["Kimlik Doğrulama ve Ayarlar"])
 
 
 def _get_auth_service(session: Session = Depends(get_db_session)) -> AuthService:
@@ -30,7 +30,7 @@ def register(
     payload: RegisterRequest,
     service: AuthService = Depends(_get_auth_service),
 ) -> AuthResponse:
-    """Register a new user account in Supabase PostgreSQL."""
+    """Supabase PostgreSQL veritabanına yeni bir kullanıcı hesabı kaydeder."""
     return service.register(payload)
 
 
@@ -39,13 +39,13 @@ def login(
     payload: LoginRequest,
     service: AuthService = Depends(_get_auth_service),
 ) -> AuthResponse:
-    """Authenticate an existing user and issue a signed JWT token."""
+    """Mevcut bir kullanıcının kimliğini doğrular ve imzalı bir JWT belirteci üretir."""
     return service.login(payload)
 
 
 @router.get("/users/me", response_model=UserProfileSchema)
 def get_me(current_user: User = Depends(get_required_current_user)) -> UserProfileSchema:
-    """Return authenticated user profile and preferences."""
+    """Kimliği doğrulanmış kullanıcının profilini ve tercihlerini döndürür."""
     return AuthService.to_profile_schema(current_user)
 
 
@@ -55,7 +55,7 @@ def update_profile(
     current_user: User = Depends(get_required_current_user),
     service: AuthService = Depends(_get_auth_service),
 ) -> UserProfileSchema:
-    """Update profile info and general application preferences."""
+    """Profil bilgilerini ve genel uygulama tercihlerini günceller."""
     return service.update_profile(str(current_user.id), payload)
 
 
@@ -65,7 +65,7 @@ def update_engine_preferences(
     current_user: User = Depends(get_required_current_user),
     service: AuthService = Depends(_get_auth_service),
 ) -> UserProfileSchema:
-    """Update AI hardware policy and minimum confidence threshold."""
+    """Yapay zekâ donanım politikasını ve asgari güven eşiğini günceller."""
     return service.update_engine_preferences(str(current_user.id), payload)
 
 
@@ -75,5 +75,5 @@ def change_password(
     current_user: User = Depends(get_required_current_user),
     service: AuthService = Depends(_get_auth_service),
 ) -> None:
-    """Verify current password and update password hash in Supabase."""
+    """Mevcut parolayı doğrular ve Supabase üzerindeki parola özetini günceller."""
     service.change_password(str(current_user.id), payload)

@@ -1,18 +1,18 @@
-"""User Stories 3, 5 & 6: Dual-Model AI Forgery Ensemble, YOLOv8n Person Detection, and ViT Age Estimation.
+"""Kullanıcı Hikayeleri 3, 5 ve 6: Çift Modelli Yapay Zeka Sahtecilik Topluluğu, YOLOv8n Kişi Tespiti ve Yaş Tahmini.
 
-Architecture (CPU-friendly for 4 GB RAM VDS & CUDA FP16 for RTX 3050):
-1. AI Model 1 (Primary CPU-ONNX Pixel-Forensics & Open-Set AI Detector):
-   - `wiltodelta/ai-image-detector` via `raiw-source-classify` (61 MB ONNX, ~0% FPR on real
-     smartphone/camera photos, detects 10+ AI generators including WhatsApp-transcoded outputs).
-   - Fallback when unavailable: 2D FFT + DCT spectral analyzer.
-2. AI Model 2 (Secondary Deep Vision + Spatial Forensic Engine):
-   - Pretrained Swin AI detector (`Organika/sdxl-detector`) fused with independent SRM
-     multi-kernel noise residual, ELA uniformity, and local patch texture forensics.
-   - Anti-false-positive consensus ensures real smartphone HDR photos (where Model 1 says real
-     and physical SRM/texture confirms real camera) are never falsely flagged by a lone Swin spike.
-3. Age Estimation:
-   - Pretrained FairFace Vision Transformer (`nateraw/vit-age-classifier`) with 30% face-margin
-     padding and probability-weighted expected age across all 9 age buckets.
+Mimari (4 GB RAM VDS için CPU dostu ve RTX 3050 için CUDA FP16 uyumlu):
+1. Yapay Zeka Modeli 1 (Birincil CPU-ONNX Piksel Adli Analizi ve Açık Küme Yapay Zeka Dedektörü):
+   - `raiw-source-classify` üzerinden `wiltodelta/ai-image-detector` (61 MB ONNX, gerçek akıllı telefon/kamera
+     fotoğraflarında ~%0 yanlış pozitif oranı; WhatsApp'tan yeniden kodlanmış çıktılar dahil 10+ yapay zeka üreticisini tespit eder).
+   - Kullanılamadığında yedek: 2B FFT + DCT spektral analizci.
+2. Yapay Zeka Modeli 2 (İkincil Derin Görme + Uzamsal Adli Analiz Motoru):
+   - Önceden eğitilmiş Swin yapay zeka dedektörü (`Organika/sdxl-detector`), bağımsız SRM çok çekirdekli
+     gürültü artığı, ELA tekdüzeliği ve yerel yama doku adli analizi ile birleştirilir.
+   - Yanlış pozitif önleyici mutabakat, gerçek akıllı telefon HDR fotoğraflarının (Model 1 gerçek dediğinde
+     ve fiziksel SRM/doku gerçek kamerayı doğruladığında) tek bir Swin sıçraması ile yanlış işaretlenmesini engeller.
+3. Yaş Tahmini:
+   - Birincil MiVOLO v2 (yüz + gövde) modeli ve yedek olarak %30 yüz kenar payı ile 9 yaş aralığında
+     olasılık ağırlıklı beklenen yaş hesaplayan FairFace Vision Transformer (`nateraw/vit-age-classifier`).
 """
 
 from dataclasses import dataclass
@@ -60,7 +60,7 @@ _FAIRFACE_BUCKET_MIDPOINTS: tuple[tuple[str, float], ...] = (
 
 @dataclass(frozen=True)
 class AIForgeryOutput:
-    """Combined 2-model AI forgery assessment with full sub-signal breakdown."""
+    """Tam alt sinyal dökümü ile birleştirilmiş 2 modelli yapay zeka sahtecilik değerlendirmesi."""
 
     is_ai_generated: bool
     xception_fake_pct: float
@@ -72,7 +72,7 @@ class AIForgeryOutput:
 
 @dataclass(frozen=True)
 class DetectedPersonOutput:
-    """Single detected person/face with normalized bounding box and estimated age."""
+    """Normalleştirilmiş sınırlayıcı kutusu ve tahmini yaşı ile tek bir tespit edilmiş kişi/yüz."""
 
     index: int
     label: str
@@ -88,7 +88,7 @@ class DetectedPersonOutput:
 
 @dataclass(frozen=True)
 class PeopleAndAgeOutput:
-    """Aggregated person count and per-person age estimations."""
+    """Toplam kişi sayısı ve kişi başına yaş tahminleri."""
 
     person_count: int
     faces_detected: int
@@ -111,7 +111,7 @@ def _age_to_group(age: float | None) -> str:
 
 
 def compute_age_range(age: float | None) -> tuple[int | None, int | None, str | None]:
-    """Compute dynamic MAE-calibrated age interval (0-12: +-2, 13-45: +-3, 46+: +-5)."""
+    """MAE kalibreli dinamik yaş aralığını hesaplar (0-12: +-2, 13-45: +-3, 46+: +-5)."""
     if age is None:
         return None, None, None
     rounded = max(1, int(round(float(age))))
@@ -127,7 +127,7 @@ def compute_age_range(age: float | None) -> tuple[int | None, int | None, str | 
 
 
 def _extract_ai_probability_from_logits(probs: list[float], id2label: dict[int, str]) -> float:
-    """Extract AI-generated probability [0..1] dynamically from any HF binary classifier."""
+    """Herhangi bir HF ikili sınıflandırıcısından yapay zeka üretim olasılığını [0..1] dinamik olarak çıkarır."""
     ai_prob = 0.0
     real_prob = 0.0
     matched_ai = False
@@ -151,7 +151,7 @@ def _extract_ai_probability_from_logits(probs: list[float], id2label: dict[int, 
 
 
 def _expected_age_from_fairface_logits(probs: list[float], id2label: dict[int, str]) -> float:
-    """Compute continuous expected age from FairFace ViT, filtering tiny high-age tail noise."""
+    """FairFace ViT çıktısından düşük olasılıklı yüksek yaş kuyruk gürültüsünü filtreleyerek sürekli beklenen yaşı hesaplar."""
     exact_map = dict(_FAIRFACE_BUCKET_MIDPOINTS)
     bucket_probs: list[tuple[float, float]] = []
 
@@ -168,7 +168,7 @@ def _expected_age_from_fairface_logits(probs: list[float], id2label: dict[int, s
                 midpoint = 28.0
         bucket_probs.append((float(prob), midpoint))
 
-    # Retain top-3 buckets with prob >= 0.05 so 1% tail probabilities on 60-70+ do not inflate young adults
+    # 60-70+ aralığındaki %1'lik kuyruk olasılıklarının genç yetişkinleri yukarı çekmemesi için prob >= 0.05 olan ilk 3 kovayı tut
     bucket_probs.sort(key=lambda item: item[0], reverse=True)
     significant = [item for item in bucket_probs[:3] if item[0] >= 0.05] or bucket_probs[:1]
     total_prob = sum(p for p, _ in significant)
@@ -181,7 +181,7 @@ def _expected_age_from_fairface_logits(probs: list[float], id2label: dict[int, s
 def _clamp_square_crop(
     pil_image: Image.Image, center_x: float, center_y: float, side: int
 ) -> Image.Image:
-    """Return a clamped square PIL crop around (center_x, center_y)."""
+    """(center_x, center_y) etrafında görsel sınırları içinde kalan kare bir PIL kırpması döndürür."""
     w, h = pil_image.size
     safe_side = max(128, min(side, w, h))
     half = safe_side / 2.0
@@ -193,7 +193,7 @@ def _clamp_square_crop(
 def _crop_padded_face_pil(
     rgb_array: np.ndarray, bx1: int, by1: int, bx2: int, by2: int, pad_ratio: float = 0.35
 ) -> Image.Image:
-    """Extract a square padded RGB head-and-face crop matching FairFace ViT training geometry."""
+    """FairFace ViT eğitim geometrisine uygun, dolgu paylı kare RGB baş ve yüz kırpması çıkarır."""
     h, w = rgb_array.shape[:2]
     fw = max(1, bx2 - bx1)
     fh = max(1, by2 - by1)
@@ -219,7 +219,7 @@ def _align_and_crop_face_rgb(
     align_eyes: bool = True,
     constant_border: bool = False,
 ) -> np.ndarray:
-    """Square affine face crop (with optional YuNet 5-point eye alignment) for age models."""
+    """Yaş modelleri için (isteğe bağlı YuNet 5 noktalı göz hizalamalı) kare afin yüz kırpması oluşturur."""
     bx1, by1, bx2, by2 = box
     fw = max(1.0, float(bx2 - bx1))
     fh = max(1.0, float(by2 - by1))
@@ -253,12 +253,12 @@ def _align_and_crop_face_rgb(
 def _crop_mivolo_face_bgr(
     rgb_array: np.ndarray, face_bbox_px: tuple[int, int, int, int]
 ) -> np.ndarray:
-    """Extract official MiVOLO tight BGR face crop (lets MiVOLOImageProcessor apply black letterbox)."""
+    """Resmi MiVOLO sıkı BGR yüz kırpmasını çıkarır (MiVOLOImageProcessor siyah letterbox uygular)."""
     h, w = rgb_array.shape[:2]
     x1, y1, x2, y2 = face_bbox_px
     fw = max(1, x2 - x1)
     fh = max(1, y2 - y1)
-    # Subtle 4-6% forehead/chin margin matches YOLO-face boxes while keeping native MiVOLO scale
+    # %4-6'lık ince alın/çene payı doğal MiVOLO ölçeğini korurken YOLO-yüz kutularıyla eşleşir
     cx1 = max(0, int(round(x1 - fw * 0.04)))
     cy1 = max(0, int(round(y1 - fh * 0.06)))
     cx2 = min(w, int(round(x2 + fw * 0.04)))
@@ -274,7 +274,7 @@ def _crop_body_bgr(
     all_face_boxes: list[tuple[int, int, int, int]] | None = None,
     other_body_boxes: list[tuple[int, int, int, int]] | None = None,
 ) -> np.ndarray | None:
-    """Extract official MiVOLO BGR body crop masking out faces & overlapping neighbor persons."""
+    """Yüzleri ve çakışan komşu kişileri maskeleyerek resmi MiVOLO BGR gövde kırpmasını çıkarır."""
     if body_bbox_px is None:
         return None
     h, w = rgb_array.shape[:2]
@@ -283,7 +283,7 @@ def _crop_body_bgr(
     x2 = max(0, min(w, int(body_bbox_px[2])))
     y2 = max(0, min(h, int(body_bbox_px[3])))
     crop_w, crop_h = x2 - x1, y2 - y1
-    # Official MiVOLO MIN_PERSON_SIZE = 50
+    # Resmi MiVOLO MIN_PERSON_SIZE = 50 kuralı
     if crop_w < 50 or crop_h < 50:
         return None
 
@@ -291,7 +291,7 @@ def _crop_body_bgr(
     cur_box = (x1, y1, x2, y2)
     crop_round_rate = 0.30
 
-    # 1. Mask out all intersecting face boxes (including this person's own face, per official MiVOLO)
+    # 1. Kesişen tüm yüz kutularını maskele (resmi MiVOLO gereği kişinin kendi yüzü dahil)
     for fbox in all_face_boxes or ():
         if _bbox_iou(cur_box, fbox) <= 1e-6:
             continue
@@ -302,7 +302,7 @@ def _crop_body_bgr(
         if ox2 > ox1 and oy2 > oy1:
             obj_bgr[oy1:oy2, ox1:ox2] = 0
 
-    # 2. Mask out overlapping neighboring person boxes with MiVOLO CROP_ROUND_RATE = 0.30
+    # 2. Çakışan komşu kişi kutularını MiVOLO CROP_ROUND_RATE = 0.30 ile maskele
     for pbox in other_body_boxes or ():
         if pbox == cur_box or _bbox_iou(cur_box, pbox) <= 1e-6:
             continue
@@ -322,7 +322,7 @@ def _crop_body_bgr(
             ox2 = crop_w
         obj_bgr[oy1:oy2, ox1:ox2] = 0
 
-    # Official MiVOLO MIN_PERSON_CROP_AFTERCUT_RATIO = 0.40 -> return None if heavily occluded
+    # Resmi MiVOLO MIN_PERSON_CROP_AFTERCUT_RATIO = 0.40 -> aşırı örtülüyse None döndür
     remain_ratio = float(np.count_nonzero(obj_bgr)) / float(obj_bgr.size)
     if remain_ratio < 0.40:
         return None
@@ -330,7 +330,7 @@ def _crop_body_bgr(
 
 
 def _extract_mivolo_ages(raw_age_values: Any) -> list[float]:
-    """Normalize MiVOLO age_output (scalar, 1D [B], or 2D [B, 1]) into clamped age floats."""
+    """MiVOLO age_output değerini (skaler, 1B [B] veya 2B [B, 1]) sınırlandırılmış yaş ondalık listesine normalleştirir."""
     if isinstance(raw_age_values, (int, float)):
         flat = [float(raw_age_values)]
     elif isinstance(raw_age_values, list):
@@ -346,7 +346,7 @@ def _extract_mivolo_ages(raw_age_values: Any) -> list[float]:
 
 
 def _average_tta_ages(orig_ages: list[float], flip_ages: list[float]) -> list[float]:
-    """Average original and horizontally-flipped TTA age predictions deterministically."""
+    """Orijinal ve yatay çevrilmiş TTA yaş tahminlerinin deterministik ortalamasını alır."""
     if len(orig_ages) != len(flip_ages):
         return orig_ages
     return [
@@ -356,11 +356,11 @@ def _average_tta_ages(orig_ages: list[float], flip_ages: list[float]) -> list[fl
 
 
 def _calibrate_mivolo_age(raw_age: float, base_offset: float = -4.5) -> float:
-    """Apply smooth piecewise domain calibration correcting MiVOLO v2's positive adult bias.
+    """MiVOLO v2'nin pozitif yetişkin sapmasını düzelten yumuşak parçalı alan kalibrasyonu uygular.
 
-    Preserves toddlers (<=6) untouched, ramps smoothly across children/teens/early-20s,
-    applies full offset across 30-58 where IMDB-heavy apparent-age bias peaks, and tapers
-    gently for seniors (58-78+).
+    Küçük çocukları (<=6) değiştirmeden korur, çocuk/genç/erken 20'lerde yumuşak geçiş yapar,
+    IMDB ağırlıklı görünür yaş sapmasının tepe yaptığı 30-58 aralığında tam sapma düzeltmesi uygular
+    ve ileri yaşlarda (58-78+) düzeltmeyi kademeli olarak azaltır.
     """
     if base_offset == 0.0:
         return round(max(1.0, min(85.0, raw_age)), 1)
@@ -383,7 +383,7 @@ def _calibrate_mivolo_age(raw_age: float, base_offset: float = -4.5) -> float:
 
 
 def _fuse_hybrid_age(insightface_age: float | None, fairface_age: float | None) -> float | None:
-    """Fuse FairFace ViT (primary for youth/adults) with InsightFace ONNX (strong for 45+ seniors)."""
+    """FairFace ViT (genç/yetişkinlerde birincil) ile InsightFace ONNX (45+ ileri yaşlarda güçlü) tahminlerini birleştirir."""
     if insightface_age is None and fairface_age is None:
         return None
     if insightface_age is None:
@@ -392,13 +392,13 @@ def _fuse_hybrid_age(insightface_age: float | None, fairface_age: float | None) 
         return round(max(1.0, min(85.0, float(insightface_age))), 1)
 
     if fairface_age <= 16.0:
-        # InsightFace overestimates children/early teens; trust FairFace ViT
+        # InsightFace çocukları ve erken gençleri olduğundan büyük tahmin eder; FairFace ViT'e güven
         fused = float(fairface_age)
     elif insightface_age >= 45.0 and fairface_age >= 27.0:
-        # FairFace 10-year bucket expectation drags 45-80yo down; blend InsightFace regression strongly
+        # FairFace 10 yıllık kova beklentisi 45-80 yaş grubunu aşağı çeker; InsightFace regresyonunu güçlü biçimde harmanla
         fused = 0.68 * insightface_age + 0.32 * fairface_age
     elif fairface_age <= 32.0:
-        # Prevent InsightFace's +8..+12 yr bias on bearded young adults (20s)
+        # Sakallı 20'li yaşlardaki genç yetişkinlerde InsightFace'in +8..+12 yaş sapmasını engelle
         capped_insight = min(insightface_age, fairface_age + 4.0)
         fused = 0.15 * capped_insight + 0.85 * fairface_age
     else:
@@ -407,7 +407,7 @@ def _fuse_hybrid_age(insightface_age: float | None, fairface_age: float | None) 
 
 
 def _bbox_iou(box_a: tuple[int, int, int, int], box_b: tuple[int, int, int, int]) -> float:
-    """Compute intersection-over-union between two (x1, y1, x2, y2) boxes."""
+    """İki (x1, y1, x2, y2) kutusu arasındaki kesişim-birleşim oranını (IoU) hesaplar."""
     ix1 = max(box_a[0], box_b[0])
     iy1 = max(box_a[1], box_b[1])
     ix2 = min(box_a[2], box_b[2])
@@ -427,7 +427,7 @@ def _has_valid_face_landmarks(
     landmarks_5pt: list[tuple[float, float]] | None,
     score: float,
 ) -> bool:
-    """Reject low-confidence false positives (hands/folds) whose 5 landmarks break face geometry."""
+    """5 referans noktası yüz geometrisini bozan düşük güvenli yanlış pozitifleri (el/kumaş kıvrımı) reddeder."""
     if score >= 0.85 or not landmarks_5pt or len(landmarks_5pt) < 5:
         return True
     fw = max(1.0, float(box[2] - box[0]))
@@ -440,7 +440,7 @@ def _has_valid_face_landmarks(
     eye_y = (re_y + le_y) / 2.0
     mouth_y = (rm_y + lm_y) / 2.0
     eye_dist = math.hypot(le_x - re_x, le_y - re_y)
-    # Upright human face invariant: eyes above nose above mouth, plausible inter-ocular distance
+    # Dik insan yüzü değişmezi: gözler burundan, burun ağızdan yukarıda olmalı ve göz arası mesafe makul olmalıdır
     return (eye_y < nose_y < mouth_y) and (0.14 * fw <= eye_dist <= 0.88 * fw)
 
 
@@ -450,7 +450,7 @@ def _is_plausible_face_patch(
     score: float,
     ref_luma: float | None = None,
 ) -> bool:
-    """Reject dark, low-contrast phantom detections (window reflections, shadows) below 0.84 conf."""
+    """0.84 güven altındaki karanlık, düşük kontrastlı hayalet tespitleri (cam yansımaları, gölgeler) reddeder."""
     if score >= 0.84:
         return True
     h, w = rgb_array.shape[:2]
@@ -464,10 +464,10 @@ def _is_plausible_face_patch(
     mean_luma = float(np.mean(gray))
     std_luma = float(np.std(gray))
 
-    # Reject dark, flat glass reflections / shadows (real night-photo faces score >=0.85 or std >=35)
+    # Karanlık, düz cam yansımalarını / gölgeleri reddet (gerçek gece yüzleri >=0.85 skor veya std >=35 alır)
     if mean_luma < 65.0 and std_luma < 32.0:
         return False
-    # Reject dim shadow/reflection blobs sitting behind bright primary subjects
+    # Parlak ana kişilerin arkasında kalan loş gölge/yansıma lekelerini reddet
     if ref_luma is not None and ref_luma >= 105.0 and mean_luma < ref_luma * 0.52 and std_luma < 35.0:
         return False
     return True
@@ -478,7 +478,7 @@ def _merge_multiscale_yunet_faces(
     faces_1440: list[tuple[int, int, int, int, float, list[tuple[float, float]]]] | None,
     min_single_scale_score: float = 0.82,
 ) -> list[tuple[int, int, int, int, float, list[tuple[float, float]]]]:
-    """Combine 960px and 1440px YuNet passes while dropping downscale-only mirages (<0.82)."""
+    """960px ve 1440px YuNet geçişlerini birleştirir; yalnızca küçültmede çıkan hayalet tespitleri (<0.82) eler."""
     if faces_1440 is None:
         return list(faces_960)
 
@@ -497,7 +497,7 @@ def _compute_reference_face_luma(
     rgb_array: np.ndarray,
     faces: list[tuple[int, int, int, int, float, list[tuple[float, float]]]],
 ) -> float | None:
-    """Compute median grayscale luminance of high-confidence (>=0.88) scene faces."""
+    """Sahnedeki yüksek güvenli (>=0.88) yüzlerin medyan gri tonlama parlaklığını hesaplar."""
     h, w = rgb_array.shape[:2]
     lumas: list[float] = []
     for fx1, fy1, fx2, fy2, score, _ in faces:
@@ -518,7 +518,7 @@ def _compute_foreground_face_min_sizes(
     min_rel_height: float = 0.36,
     min_norm_height: float = 0.018,
 ) -> tuple[float, float]:
-    """Compute scene-aware minimum (height_px, width_px) for foreground faces."""
+    """Ön plandaki yüzler için sahneye duyarlı minimum (height_px, width_px) boyutlarını hesaplar."""
     min_px_w = max(16.0, img_w * 0.014)
     if not face_heights:
         return max(18.0, img_h * min_norm_height), min_px_w
@@ -543,11 +543,11 @@ def _filter_foreground_faces(
     min_rel_height: float = 0.36,
     min_norm_height: float = 0.018,
 ) -> list[tuple[Any, ...]]:
-    """Keep foreground subjects (selfie-perspective safe) and drop duplicates & distant bystanders."""
+    """Ön plan kişilerini korur (özçekim perspektifine dayanıklı) ve yinelenen kutular ile uzaktaki figüranları eler."""
     if not faces:
         return []
 
-    # 1. Deduplicate overlapping detections (IoU >= 0.40), keeping highest detector score
+    # 1. Çakışan tespitleri (IoU >= 0.40) en yüksek dedektör skorunu koruyarak tekilleştir
     ordered = sorted(faces, key=lambda f: float(f[4]), reverse=True)
     deduped: list[tuple[Any, ...]] = []
     for cand in ordered:
@@ -556,7 +556,7 @@ def _filter_foreground_faces(
             continue
         deduped.append(cand)
 
-    # 2. Scene-aware foreground cutoff (shared with Stage-2 ROI YuNet so bystanders cannot leak back)
+    # 2. Sahneye duyarlı ön plan eşiği (uzaktaki kişilerin sızmaması için 2. aşama ROI YuNet ile paylaşılır)
     heights = [int(f[3]) - int(f[1]) for f in deduped]
     min_px_h, min_px_w = _compute_foreground_face_min_sizes(
         heights, img_w, img_h, min_rel_height=min_rel_height, min_norm_height=min_norm_height
@@ -576,7 +576,7 @@ def _build_hf_inspection_views(
     rgb_array: np.ndarray,
     face_cascade: cv2.CascadeClassifier | None = None,
 ) -> list[tuple[str, Image.Image]]:
-    """Build full + smart portrait/scene crops without zooming into tiny crowd faces."""
+    """Kalabalıktaki küçük yüzlere aşırı yaklaşmadan tam kare + akıllı portre/sahne kırpmaları oluşturur."""
     views: list[tuple[str, Image.Image]] = [("full", pil_image)]
     w, h = pil_image.size
     min_side = min(w, h)
@@ -593,7 +593,7 @@ def _build_hf_inspection_views(
         faces = face_cascade.detectMultiScale(gray, scaleFactor=1.12, minNeighbors=4, minSize=(48, 48))
         if 1 <= len(faces) <= 2:
             fx, fy, fw, fh = max(faces, key=lambda f: f[2] * f[3])
-            # Only zoom into a face crop when the face is a dominant portrait subject (>=14% width)
+            # Yalnızca yüz baskın bir portre öznesi olduğunda (genişlik >=%14) yüz kırpmasına yakınlaş
             if fw >= w * 0.14:
                 focus_x = fx + fw * 0.5
                 focus_y = fy + fh * 0.5
@@ -602,14 +602,14 @@ def _build_hf_inspection_views(
                 is_portrait_subject = True
 
     views.append((portrait_name, _clamp_square_crop(pil_image, focus_x, focus_y, portrait_side)))
-    # Add 1:1 native detail crop for portraits or standard-res images (avoids tiny 1% wall patches on 19MP photos)
+    # Portreler veya standart çözünürlüklü görseller için 1:1 doğal detay kırpması ekle (19MP fotoğraflarda %1 duvar yamasını önler)
     if min_side >= 720 and (is_portrait_subject or min_side <= 2200):
         views.append(("native_detail", _clamp_square_crop(pil_image, focus_x, focus_y, 384)))
     return views
 
 
 def _fuse_hf_view_scores(view_scores: dict[str, float]) -> float:
-    """Fuse full-frame and native-crop HF probabilities without inflating clean real photos."""
+    """Temiz gerçek fotoğrafları şişirmeden tam kare ve doğal kırpma HF olasılıklarını birleştirir."""
     full_pct = float(view_scores.get("full", 0.0))
     crop_scores = [float(v) for k, v in view_scores.items() if k != "full"]
     if not crop_scores:
@@ -642,24 +642,24 @@ def _fuse_ensemble_decision(
     has_exif: bool = False,
     threshold: float = 45.0,
 ) -> tuple[float, bool, bool, bool, str]:
-    """Combine RAIW ONNX + Swin + physical forensics with low-FPR consensus for real camera photos."""
+    """Gerçek kamera fotoğraflarında düşük yanlış pozitif mutabakatı ile RAIW ONNX + Swin + fiziksel adli analizi birleştirir."""
     disagreement_damped = False
     compression_corroborated = False
 
     if primary_is_raiw:
         sec_val = secondary_pct if secondary_pct is not None else spatial_pct
         if raiw_detected:
-            # RAIW calibrated open-set detector explicitly flagged synthetic generation
+            # RAIW kalibreli açık küme dedektörü sentetik üretimi açıkça işaretledi
             raw_ens = 0.60 * primary_pct + 0.25 * sec_val + 0.15 * spatial_pct
             min_floor = 78.0 if raiw_provider != "unknown" else 62.0
             ensemble_pct = round(min(98.0, max(raw_ens, min_floor)), 1)
             is_ai = True
         else:
-            # RAIW did not trigger its ~50% internal cutoff. Catch boundary AI cases where:
-            # (A) RAIW is right near the boundary (>=42%) AND Swin strongly flags AI (>=80%)
-            #     (e.g. deneme10.jpeg: RAIW=47.9%, Swin=99.8% on a rough stone background), OR
-            # (B) RAIW >= 30% AND Swin >= 85% AND BOTH physical SRM (>=40%) and texture (>=35%)
-            #     confirm synthetic smoothness (catches gorsel2.jpeg while protecting deneme2.jpeg).
+            # RAIW yaklaşık %50 iç eşiğini tetiklemedi. Sınırda kalan yapay zeka vakalarını şu kurallarla yakala:
+            # (A) RAIW eşiğe çok yakınsa (>=%42) VE Swin güçlü biçimde yapay zeka diyorsa (>=%80)
+            #     (örn. deneme10.jpeg: pürüzlü taş arka planda RAIW=%47.9, Swin=%99.8), VEYA
+            # (B) RAIW >= %30 VE Swin >= %85 VE HEM fiziksel SRM (>=%40) hem doku (>=%35)
+            #     sentetik pürüzsüzlüğü doğruluyorsa (gorsel2.jpeg'i yakalarken deneme2.jpeg'i korur).
             boundary_dual_ai = (
                 secondary_is_hf
                 and secondary_pct is not None
@@ -727,7 +727,7 @@ def _fuse_ensemble_decision(
 
 
 class AIForgeryAndPeopleService:
-    """Coordinates dual-model AI forgery detection, YOLOv8n person detection, and ViT age estimation."""
+    """Çift modelli yapay zeka sahtecilik tespitini, YOLOv8n kişi tespitini ve yaş tahminini koordine eder."""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self._settings = settings or get_settings()
@@ -735,7 +735,7 @@ class AIForgeryAndPeopleService:
         self._forensic_signals = ForensicSignalService()
 
     def _run_raiw_ai_detector(self, loaded: LoadedImage) -> dict[str, Any] | None:
-        """Run CPU-native 61 MB ONNX open-set AI detector (`wiltodelta/ai-image-detector`)."""
+        """CPU yerel 61 MB ONNX açık küme yapay zeka dedektörünü (`wiltodelta/ai-image-detector`) çalıştırır."""
         if self._settings.lightweight_mode:
             return None
         try:
@@ -759,13 +759,13 @@ class AIForgeryAndPeopleService:
                 "reason": str(res.reason or ""),
             }
         except Exception as exc:  # noqa: BLE001
-            logger.warning("RAIW AI detector (%s) unavailable: %s", model_id, exc)
+            logger.warning("RAIW yapay zeka dedektörü (%s) kullanılamıyor: %s", model_id, exc)
             return None
 
     def _run_hf_ai_model(
         self, model_id: str, views: list[tuple[str, Image.Image]]
     ) -> tuple[float, dict[str, float]] | None:
-        """Run a Hugging Face binary AI detector across multi-views under Singleton."""
+        """Singleton altında çoklu görünümlerde bir Hugging Face ikili yapay zeka dedektörü çalıştırır."""
         if self._settings.lightweight_mode or not model_id.strip():
             return None
         try:
@@ -799,7 +799,7 @@ class AIForgeryAndPeopleService:
             view_scores["fused"] = fused_pct
             return fused_pct, view_scores
         except Exception as exc:  # noqa: BLE001
-            logger.warning("HF AI detector (%s) unavailable: %s", model_id, exc)
+            logger.warning("HF yapay zeka dedektörü (%s) kullanılamıyor: %s", model_id, exc)
             return None
 
     def detect_ai_forgery(
@@ -808,7 +808,7 @@ class AIForgeryAndPeopleService:
         has_ai_tags: bool,
         has_exif: bool = False,
     ) -> AIForgeryOutput:
-        """Run RAIW ONNX + Swin multi-view + frequency/spatial forensics and fuse via consensus."""
+        """RAIW ONNX + Swin çoklu görünüm + frekans/uzamsal adli analizini çalıştırıp mutabakatla birleştirir."""
         spectral = self._forensic_signals.analyze_frequency_spectrum(loaded.rgb_array)
         spatial = self._forensic_signals.analyze_spatial_forensics(loaded.rgb_array)
 
@@ -826,9 +826,9 @@ class AIForgeryAndPeopleService:
         primary_pct = float(raiw_res["prob_pct"]) if raiw_res is not None else spectral.combined_spectral_pct
         secondary_raw_pct = secondary_res[0] if secondary_res is not None else None
 
-        # Model 1 display: RAIW pixel-forensic ONNX probability (or FFT/DCT fallback)
+        # Model 1 gösterimi: RAIW piksel-adli ONNX olasılığı (veya FFT/DCT yedeği)
         model1_display = primary_pct
-        # Model 2 display: Swin detector fused with SRM/ELA/Texture forensics (or pure spatial forensics)
+        # Model 2 gösterimi: SRM/ELA/Doku adli analizi ile birleştirilmiş Swin dedektörü (veya saf uzamsal adli analiz)
         model2_display = (
             round(0.60 * secondary_raw_pct + 0.40 * spatial.combined_forensic_pct, 1)
             if secondary_raw_pct is not None
@@ -899,7 +899,7 @@ class AIForgeryAndPeopleService:
         )
 
     def _get_yunet_model_path(self) -> str | None:
-        """Resolve local or Hugging Face cached 227 KB OpenCV YuNet ONNX face detector."""
+        """Yerel veya Hugging Face önbelleğindeki 227 KB OpenCV YuNet ONNX yüz dedektörünün yolunu çözer."""
         if self._settings.lightweight_mode or not hasattr(cv2, "FaceDetectorYN"):
             return None
 
@@ -912,7 +912,7 @@ class AIForgeryAndPeopleService:
 
                 return hf_hub_download(self._settings.yunet_repo_id, self._settings.yunet_filename)
             except Exception as exc:  # noqa: BLE001
-                logger.warning("YuNet face detector unavailable, falling back to Haar: %s", exc)
+                logger.warning("YuNet yüz dedektörü kullanılamıyor, Haar yöntemine geçiliyor: %s", exc)
                 return None
 
         return self._manager.get_or_load("opencv_yunet_path", _resolve)
@@ -920,7 +920,7 @@ class AIForgeryAndPeopleService:
     def _detect_yunet_faces(
         self, rgb_array: np.ndarray
     ) -> list[tuple[int, int, int, int, float, list[tuple[float, float]]]] | None:
-        """Run multi-scale (960px + 1440px) YuNet CNN face detector returning boxes + 5 landmarks."""
+        """Kutular + 5 referans noktası döndüren çok ölçekli (960px + 1440px) YuNet CNN yüz dedektörünü çalıştırır."""
         model_path = self._get_yunet_model_path()
         if not model_path:
             return None
@@ -979,7 +979,7 @@ class AIForgeryAndPeopleService:
             ]
             return _filter_foreground_faces(plausible, w, h)  # type: ignore[return-value]
         except Exception as exc:  # noqa: BLE001
-            logger.warning("YuNet inference failed, falling back to Haar: %s", exc)
+            logger.warning("YuNet çıkarımı başarısız oldu, Haar yöntemine geçiliyor: %s", exc)
             return None
 
     def _detect_yunet_in_roi(
@@ -987,7 +987,7 @@ class AIForgeryAndPeopleService:
         rgb_array: np.ndarray,
         person_box: tuple[int, int, int, int],
     ) -> tuple[int, int, int, int, float, list[tuple[float, float]]] | None:
-        """Stage-2 local YuNet pass on the upper 48% head region of an unmatched YOLO person box."""
+        """Eşleşmemiş bir YOLO kişi kutusunun üst %48 baş bölgesinde 2. aşama yerel YuNet geçişi çalıştırır."""
         model_path = self._get_yunet_model_path()
         if not model_path:
             return None
@@ -1005,7 +1005,7 @@ class AIForgeryAndPeopleService:
 
         roi_bgr = cv2.cvtColor(rgb_array[ry1:ry2, rx1:rx2], cv2.COLOR_RGB2BGR)
         rh, rw = roi_bgr.shape[:2]
-        # Upscale 2x on small head ROIs so YuNet catches distant/tightly-packed group faces
+        # YuNet'in uzak veya sıkışık grup yüzlerini yakalaması için küçük baş bölgelerini 2x büyüt
         scale = 2.0 if max(rw, rh) < 180 else min(1.0, 480.0 / max(rw, rh))
         dw = max(48, int(round(rw * scale)))
         dh = max(48, int(round(rh * scale)))
@@ -1042,7 +1042,7 @@ class AIForgeryAndPeopleService:
             ]
             return (fx1, fy1, fx2, fy2, float(best[-1]), lm5)
         except Exception as exc:  # noqa: BLE001
-            logger.debug("Local ROI YuNet failed: %s", exc)
+            logger.debug("Yerel ROI YuNet başarısız oldu: %s", exc)
             return None
 
     def _get_haar_face_cascade(self) -> cv2.CascadeClassifier:
@@ -1062,7 +1062,7 @@ class AIForgeryAndPeopleService:
     def _try_yolo_person_boxes(
         self, rgb_array: np.ndarray, min_conf: float
     ) -> list[tuple[int, int, int, int, float]] | None:
-        """Run YOLOv8n with imgsz=960 for foreground person detection on CPU/GPU."""
+        """CPU/GPU üzerinde ön plan kişi tespiti için imgsz=960 ile YOLOv8n çalıştırır."""
         if self._settings.lightweight_mode:
             return None
         try:
@@ -1102,7 +1102,7 @@ class AIForgeryAndPeopleService:
         face_bgr_crops: list[np.ndarray],
         body_bgr_crops: list[np.ndarray | None],
     ) -> list[float] | None:
-        """Predict consistent ages via MiVOLO v2 (face + body, Singleton, adaptive Flip TTA)."""
+        """MiVOLO v2 (yüz + gövde, Singleton, uyarlanabilir yatay çevirme TTA) ile tutarlı yaş tahmini yapar."""
         if self._settings.lightweight_mode or not face_bgr_crops:
             return None
         try:
@@ -1150,7 +1150,7 @@ class AIForgeryAndPeopleService:
             processor, model = self._manager.get_or_load(f"hf_mivolo:{model_id}", _load_mivolo_bundle)
             use_tta = len(face_bgr_crops) <= self._settings.mivolo_tta_max_faces
             predicted_ages: list[float] = []
-            # Keep mini-batch small (4 dual 384x384 crops) to stay comfortably within 4 GB RAM
+            # 4 GB RAM sınırında rahat kalmak için mini-batch boyutunu küçük tut (4 çift 384x384 kırpma)
             chunk_size = 4
             with self._manager.inference_context():
                 for start in range(0, len(face_bgr_crops), chunk_size):
@@ -1168,11 +1168,11 @@ class AIForgeryAndPeopleService:
                     predicted_ages.extend(_calibrate_mivolo_age(age, offset) for age in chunk_ages)
             return predicted_ages
         except Exception as exc:  # noqa: BLE001
-            logger.warning("MiVOLO v2 (%s) unavailable, falling back to secondary age estimator: %s", model_id, exc)
+            logger.warning("MiVOLO v2 (%s) kullanılamıyor, ikincil yaş tahmincisine geçiliyor: %s", model_id, exc)
             return None
 
     def _try_insightface_age_batch(self, aligned_96_rgb_crops: list[np.ndarray]) -> list[float] | None:
-        """Predict continuous ages via 1.3 MB InsightFace genderage.onnx on CPU (~5ms/face)."""
+        """CPU üzerinde 1.3 MB InsightFace genderage.onnx ile sürekli yaş tahmini yapar (~5ms/yüz)."""
         if self._settings.lightweight_mode or not aligned_96_rgb_crops:
             return None
         try:
@@ -1204,11 +1204,11 @@ class AIForgeryAndPeopleService:
                 ages.append(round(age, 1))
             return ages
         except Exception as exc:  # noqa: BLE001
-            logger.warning("InsightFace genderage.onnx unavailable, using FairFace ViT only: %s", exc)
+            logger.warning("InsightFace genderage.onnx kullanılamıyor, yalnızca FairFace ViT kullanılacak: %s", exc)
             return None
 
     def _try_hf_age_batch(self, face_crops: list[Image.Image]) -> list[float] | None:
-        """Predict accurate facial ages using pretrained FairFace ViT (nateraw/vit-age-classifier)."""
+        """Önceden eğitilmiş FairFace ViT (nateraw/vit-age-classifier) ile yüz yaşı tahmini yapar."""
         if self._settings.lightweight_mode or not face_crops:
             return None
         try:
@@ -1243,12 +1243,12 @@ class AIForgeryAndPeopleService:
                         predicted_ages.append(_expected_age_from_fairface_logits(probs, model.config.id2label))
             return predicted_ages
         except Exception as exc:  # noqa: BLE001
-            logger.warning("HF age estimator (%s) unavailable, using lightweight fallback: %s", model_id, exc)
+            logger.warning("HF yaş tahmincisi (%s) kullanılamıyor, hafif yedek yöntem kullanılacak: %s", model_id, exc)
             return None
 
     @staticmethod
     def _estimate_face_age_lightweight(face_crop: np.ndarray) -> float:
-        """Deterministic texture/contrast facial age estimator for offline/unit-test fallback."""
+        """Çevrimdışı ve birim testi yedek akışı için deterministik doku/kontrast tabanlı yüz yaşı tahmincisi."""
         gray = cv2.cvtColor(face_crop, cv2.COLOR_RGB2GRAY)
         resized = cv2.resize(gray, (96, 96), interpolation=cv2.INTER_AREA)
         edges = cv2.Canny(resized, 60, 140)
@@ -1262,7 +1262,7 @@ class AIForgeryAndPeopleService:
         yolo_boxes: list[tuple[int, int, int, int, float]] | None,
         yunet_faces: list[tuple[int, int, int, int, float, list[tuple[float, float]]]] | None,
     ) -> list[dict[str, Any]]:
-        """Match foreground YuNet faces 1-to-1 to YOLO people while filtering distant bystanders."""
+        """Uzaktaki figüranları elerken ön plan YuNet yüzlerini YOLO kişileriyle bire bir eşleştirir."""
         h, w = rgb_array.shape[:2]
         candidates: list[dict[str, Any]] = []
 
@@ -1271,7 +1271,7 @@ class AIForgeryAndPeopleService:
             matched_body_boxes: list[tuple[int, int, int, int]] = []
             max_body_h = max((b[3] - b[1] for b in (yolo_boxes or [])), default=h)
 
-            # 1. Match highest-confidence foreground YuNet faces 1-to-1 to YOLO body boxes first
+            # 1. Önce en yüksek güvenli ön plan YuNet yüzlerini YOLO gövde kutularıyla bire bir eşleştir
             unmatched_faces: list[tuple[int, int, int, int, float, list[tuple[float, float]]]] = []
             for fx1, fy1, fx2, fy2, fscore, lm5 in sorted(yunet_faces, key=lambda f: f[4], reverse=True):
                 fcx = (fx1 + fx2) / 2.0
@@ -1305,9 +1305,9 @@ class AIForgeryAndPeopleService:
                 else:
                     unmatched_faces.append((fx1, fy1, fx2, fy2, fscore, lm5))
 
-            # 1b. Keep valid unmatched faces (e.g. crowded group members YOLO missed) while dropping
-            #     low-confidence (<0.78 when YOLO is active) background/reflection phantoms and
-            #     low-confidence (<0.85) false hits in the lower torso/hand zone of matched persons.
+            # 1b. Geçerli eşleşmemiş yüzleri (örn. YOLO'nun kaçırdığı kalabalık grup üyelerini) koru;
+            #     düşük güvenli (YOLO etkinken <0.78) arka plan/yansıma hayaletlerini ve eşleşmiş
+            #     kişilerin alt gövde/el bölgesindeki düşük güvenli (<0.85) yanlış tespitleri ele.
             ref_luma = _compute_reference_face_luma(rgb_array, yunet_faces)
             has_yolo_model = yolo_boxes is not None
             for fx1, fy1, fx2, fy2, fscore, lm5 in unmatched_faces:
@@ -1333,9 +1333,9 @@ class AIForgeryAndPeopleService:
                     }
                 )
 
-            # 2. Stage-2 local ROI YuNet on unmatched YOLO boxes (upper 48% head region, 2x upscale)
-            #    while enforcing the exact same foreground face-size, landmark & patch checks as Stage-1
-            #    so distant hallway passersby and dark window reflections cannot leak back in.
+            # 2. Eşleşmemiş YOLO kutularında (üst %48 baş bölgesi, 2x büyütme) 2. aşama yerel ROI YuNet çalıştır;
+            #    uzaktaki koridor geçenlerinin ve karanlık cam yansımalarının geri sızmaması için
+            #    1. aşamadaki ön plan yüz boyutu, referans noktası ve yama kontrollerini aynen uygula.
             matched_face_boxes = [c["bbox_px"] for c in candidates if c["face_found"]]
             min_roi_face_h, min_roi_face_w = _compute_foreground_face_min_sizes(
                 [fb[3] - fb[1] for fb in matched_face_boxes], w, h
@@ -1346,7 +1346,7 @@ class AIForgeryAndPeopleService:
                         continue
                     cx1, cy1, cx2, cy2 = max(0, x1), max(0, y1), min(w, x2), min(h, y2)
                     bw, bh = cx2 - cx1, cy2 - cy1
-                    # Skip duplicate/overlapping YOLO body box that already encloses a matched face
+                    # Zaten eşleşmiş bir yüzü çevreleyen yinelenen/çakışan YOLO gövde kutusunu atla
                     already_covers_face = any(
                         cx1 <= (fb[0] + fb[2]) / 2.0 <= cx2
                         and cy1 <= (fb[1] + fb[3]) / 2.0 <= cy1 + bh * 0.65
@@ -1381,7 +1381,7 @@ class AIForgeryAndPeopleService:
                                 )
                                 continue
 
-                    # 3. Still no face found: keep only prominent non-edge foreground people
+                    # 3. Hala yüz bulunamadıysa: yalnızca kenar dilimi olmayan belirgin ön plan kişilerini koru
                     is_edge_sliver = cx1 <= int(w * 0.025) or cx2 >= int(w * 0.975)
                     if is_edge_sliver:
                         continue
@@ -1399,7 +1399,7 @@ class AIForgeryAndPeopleService:
                         }
                     )
         else:
-            # Offline / unit-test Haar fallback with foreground + duplicate filtering
+            # Ön plan ve yineleme filtrelemeli çevrimdışı / birim testi Haar yedek akışı
             cascade = self._get_haar_face_cascade()
             gray = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2GRAY)
             raw_faces = cascade.detectMultiScale(gray, scaleFactor=1.12, minNeighbors=5, minSize=(32, 32))
@@ -1423,7 +1423,7 @@ class AIForgeryAndPeopleService:
     def detect_people_and_ages(
         self, loaded: LoadedImage, min_confidence_pct: int | None = None
     ) -> PeopleAndAgeOutput:
-        """Detect foreground subjects (YuNet + YOLOv8n) and estimate ages via MiVOLO v2 (with fallback)."""
+        """Ön plan kişilerini (YuNet + YOLOv8n) tespit eder ve MiVOLO v2 (yedekli) ile yaş tahmini yapar."""
         h, w = loaded.rgb_array.shape[:2]
         min_conf = (min_confidence_pct / 100.0) if min_confidence_pct else self._settings.person_confidence_threshold
 
@@ -1463,7 +1463,7 @@ class AIForgeryAndPeopleService:
                     )
                 )
 
-        # Primary SOTA age estimator: MiVOLO v2 (face + body, ~115 MB, adaptive Flip TTA)
+        # Birincil SOTA yaş tahmincisi: MiVOLO v2 (yüz + gövde, ~115 MB, uyarlanabilir yatay çevirme TTA)
         mivolo_ages = self._try_mivolo_age_batch(mivolo_face_bgr_crops, mivolo_body_bgr_crops)
 
         age_by_candidate: dict[int, float] = {}
@@ -1471,7 +1471,7 @@ class AIForgeryAndPeopleService:
             for pos, cand_idx in enumerate(face_candidate_indices):
                 age_by_candidate[cand_idx] = mivolo_ages[pos]
         else:
-            # Secondary fallback when MiVOLO v2 is unavailable (e.g. offline/unit tests)
+            # MiVOLO v2 kullanılamadığında ikincil yedek akış (örn. çevrimdışı ortam / birim testleri)
             aligned_96_crops: list[np.ndarray] = []
             aligned_vit_pil_crops: list[Image.Image] = []
             for cand_idx in face_candidate_indices:

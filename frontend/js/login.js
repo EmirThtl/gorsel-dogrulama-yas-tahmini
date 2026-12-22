@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * VisionVerify AI — Live Supabase Auth Login & Register Controller (login.html)
+ * VisionVerify AI — Canlı Supabase Kimlik Doğrulama (Giriş ve Kayıt) Denetleyicisi (login.html)
  */
 
 (function initLoginPage(VV) {
@@ -75,7 +75,7 @@
           return;
         }
         VV.showToast(
-          "Kayıt başarılı! E-posta adresinize gönderilen doğrulama linkine tıkladıktan sonra giriş yapabilirsiniz.",
+          "Kayıt başarılı! E-posta adresinize gönderilen doğrulama bağlantısına tıkladıktan sonra giriş yapabilirsiniz.",
           "success"
         );
         mode = "login";
@@ -85,7 +85,7 @@
         window.location.replace("index.html");
       }
     } catch (err) {
-      VV.showToast(err.message || "İşlem tamamlanamadı.", "error");
+      VV.showToast(VV.translateAuthError(err, "İşlem tamamlanamadı."), "error");
     } finally {
       dom.submitBtn.disabled = false;
       updateModeUi();
@@ -103,7 +103,7 @@
       await VV.auth.resetPassword(email);
       VV.showToast("Şifre sıfırlama bağlantısı e-posta adresinize gönderildi.", "success");
     } catch (err) {
-      VV.showToast(err.message || "Şifre sıfırlama e-postası gönderilemedi.", "error");
+      VV.showToast(VV.translateAuthError(err, "Şifre sıfırlama e-postası gönderilemedi."), "error");
     }
   }
 

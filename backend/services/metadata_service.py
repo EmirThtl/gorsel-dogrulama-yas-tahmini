@@ -1,4 +1,4 @@
-"""User Story 4: Deep EXIF, XMP, C2PA, PNG Chunk (tEXt/iTXt/zTXt), and GIF AI tag scanner."""
+"""Kullanıcı Hikayesi 4: Derin EXIF, XMP, C2PA, PNG bloğu (tEXt/iTXt/zTXt) ve GIF yapay zeka etiketi tarayıcısı."""
 
 from dataclasses import dataclass
 import io
@@ -34,7 +34,7 @@ _AI_SIGNATURES: tuple[tuple[str, str], ...] = (
 
 @dataclass(frozen=True)
 class AITagMatch:
-    """Single AI-related metadata finding."""
+    """Tek bir yapay zeka kaynaklı metadata bulgusu."""
 
     source_container: str
     tag_key: str
@@ -45,7 +45,7 @@ class AITagMatch:
 
 @dataclass(frozen=True)
 class MetadataAnalysisOutput:
-    """Structured metadata and AI-tag scan summary."""
+    """Yapılandırılmış metadata ve yapay zeka etiketi tarama özeti."""
 
     has_exif: bool
     has_ai_tags: bool
@@ -59,7 +59,7 @@ class MetadataAnalysisOutput:
 
 
 class MetadataScannerService:
-    """Scans JPEG/PNG/GIF/WEBP binary structures for EXIF, XMP, C2PA, and AI generator tags."""
+    """JPEG/PNG/GIF/WEBP ikili yapılarını EXIF, XMP, C2PA ve yapay zeka üretici etiketleri için tarar."""
 
     @staticmethod
     def _match_ai_tool(text: str) -> str | None:
@@ -133,7 +133,7 @@ class MetadataScannerService:
         if c2pa_idx == -1:
             c2pa_idx = raw_bytes.find(b"jumb")
         if c2pa_idx != -1:
-            # Scan full C2PA/JUMBF region (up to 160 KB) because X.509 certs often precede JSON assertions
+            # X.509 sertifikaları sıkça JSON bildirimlerinden önce geldiği için tam C2PA/JUMBF bölgesini (160 KB'a kadar) tara
             snippet_bytes = raw_bytes[max(0, c2pa_idx - 256) : c2pa_idx + 163840]
             printable = re.sub(rb"[^\x20-\x7e]+", b" ", snippet_bytes).decode("ascii", errors="ignore").strip()
             c2pa_text = printable if printable else "Content Credentials (C2PA) bloğu tespit edildi"
@@ -142,7 +142,7 @@ class MetadataScannerService:
         return findings
 
     def scan(self, loaded: LoadedImage) -> MetadataAnalysisOutput:
-        """Scan image containers and return normalized metadata + AI tag findings."""
+        """Görsel kapsayıcılarını tarar ve normalleştirilmiş metadata ile yapay zeka etiket bulgularını döndürür."""
         exif_data = self._extract_exif(loaded.raw_bytes)
         png_chunks = self._extract_png_text_chunks(loaded.raw_bytes)
         xmp_entries = self._extract_xmp_and_c2pa(loaded.raw_bytes)

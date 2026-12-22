@@ -1,8 +1,8 @@
 "use strict";
 
 /**
- * VisionVerify AI — Protected History & Archive Controller (history.html)
- * Connects live to GET https://api.emirthtl.me/api/analyses with Supabase Auth JWT.
+ * VisionVerify AI — Korumalı Analiz Geçmişi ve Arşiv Denetleyicisi (history.html)
+ * Supabase Auth JWT ile GET https://api.emirthtl.me/api/analyses uç noktasına canlı bağlanır.
  */
 
 (function initHistoryPage(VV) {
@@ -156,9 +156,10 @@
       if (err && err.status === 401) {
         dom.emptyMsg.textContent = "Oturum süreniz dolmuş olabilir. Lütfen çıkış yapıp tekrar giriş yapın.";
       } else {
-        dom.emptyMsg.textContent =
-          (err && err.message) ||
-          "Analiz geçmişi yüklenemedi. Lütfen sayfayı yenileyip tekrar deneyin.";
+        dom.emptyMsg.textContent = VV.translateRuntimeError(
+          err,
+          "Analiz geçmişi yüklenemedi. Lütfen sayfayı yenileyip tekrar deneyin."
+        );
       }
       dom.emptyMsg.classList.remove("hidden");
     }

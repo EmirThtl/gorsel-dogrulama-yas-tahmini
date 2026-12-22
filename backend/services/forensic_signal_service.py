@@ -1,4 +1,4 @@
-"""CPU-friendly multi-signal image forensics: FFT/DCT spectrum, ELA, SRM noise, and local texture."""
+"""CPU dostu çok sinyalli görsel adli analizi: FFT/DCT spektrumu, ELA, SRM gürültüsü ve yerel doku."""
 
 from dataclasses import dataclass
 import io
@@ -10,7 +10,7 @@ from PIL import Image
 
 @dataclass(frozen=True)
 class SpectralMetrics:
-    """Frequency-domain (2D FFT + DCT) synthetic artifact metrics."""
+    """Frekans alanı (2B FFT + DCT) sentetik bozulma metrikleri."""
 
     fft_score_pct: float
     dct_score_pct: float
@@ -20,7 +20,7 @@ class SpectralMetrics:
 
 @dataclass(frozen=True)
 class ForensicSignalMetrics:
-    """Spatial noise (SRM), Error Level Analysis (ELA), and local patch texture metrics."""
+    """Uzamsal gürültü (SRM), Hata Seviyesi Analizi (ELA) ve yerel yama doku metrikleri."""
 
     srm_noise_pct: float
     ela_uniformity_pct: float
@@ -29,7 +29,7 @@ class ForensicSignalMetrics:
     combined_forensic_pct: float
 
 
-# 3 classical Steganalysis Rich Model (SRM) high-pass noise residual kernels
+# 3 klasik Steganaliz Zengin Modeli (SRM) yüksek geçiren gürültü artığı çekirdeği
 _SRM_KERNELS: tuple[np.ndarray, ...] = (
     np.array([[0, 0, 0], [0, -1, 1], [0, 0, 0]], dtype=np.float32),
     np.array([[0, -1, 0], [-1, 4, -1], [0, -1, 0]], dtype=np.float32) / 4.0,
@@ -42,14 +42,14 @@ def _clamp(value: float, low: float = 0.0, high: float = 100.0) -> float:
 
 
 class ForensicSignalService:
-    """Computes independent frequency-domain and spatial forensic scores on CPU (<25 MB RAM)."""
+    """CPU üzerinde (<25 MB RAM) bağımsız frekans alanı ve uzamsal adli analiz skorları hesaplar."""
 
     def analyze_frequency_spectrum(self, rgb_array: np.ndarray) -> SpectralMetrics:
-        """Analyze 2D FFT radial high-frequency roll-off and 8x8 DCT AC energy distribution."""
+        """2B FFT radyal yüksek frekans düşüşünü ve 8x8 DCT AC enerji dağılımını analiz eder."""
         gray = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2GRAY).astype(np.float32)
         work = cv2.resize(gray, (512, 512), interpolation=cv2.INTER_AREA)
 
-        # 1. 2D FFT Radial Power Spectrum
+        # 1. 2B FFT Radyal Güç Spektrumu
         window = np.outer(np.hanning(512), np.hanning(512)).astype(np.float32)
         fft_shift = np.fft.fftshift(np.fft.fft2(work * window))
         mag = np.log1p(np.abs(fft_shift))
@@ -63,19 +63,19 @@ class ForensicSignalService:
         high_band = float(np.mean(mag[(radius >= 140) & (radius < 240)]))
         high_freq_ratio = high_band / max(low_band, 1e-5)
 
-        # Diffusion decoders suppress natural high-frequency tail vs low/mid bands
+        # Difüzyon çözücüleri düşük/orta bantlara kıyasla doğal yüksek frekans kuyruğunu bastırır
         rolloff_gap = (mid_band - high_band) / max(low_band, 1e-5)
         fft_rolloff_signal = _clamp((0.56 - high_freq_ratio) / 0.24 * 100.0)
         fft_gap_signal = _clamp((rolloff_gap - 0.10) / 0.18 * 100.0)
 
-        # Periodic peak spikes in high-frequency ring (upsampling grid artifacts)
+        # Yüksek frekans halkasındaki periyodik tepe sıçramaları (üst örnekleme ızgara izleri)
         ring_vals = mag[(radius >= 100) & (radius < 230)]
         peak_ratio = float(np.percentile(ring_vals, 99.7) - np.median(ring_vals))
         fft_peak_signal = _clamp((peak_ratio - 2.6) / 2.2 * 100.0)
 
         fft_score = round(_clamp(0.45 * fft_rolloff_signal + 0.35 * fft_gap_signal + 0.20 * fft_peak_signal, 4.0, 95.0), 1)
 
-        # 2. 8x8 DCT High-Frequency AC Energy Ratio
+        # 2. 8x8 DCT Yüksek Frekans AC Enerji Oranı
         dct_img = cv2.dct(work / 255.0)
         abs_dct = np.abs(dct_img)
         total_ac = float(np.sum(abs_dct[1:, 1:])) + 1e-6
@@ -93,7 +93,7 @@ class ForensicSignalService:
 
     @staticmethod
     def _compute_ela_uniformity(rgb_array: np.ndarray) -> float:
-        """Compute Error Level Analysis (ELA) spatial uniformity and low-noise anomaly score."""
+        """Hata Seviyesi Analizi (ELA) uzamsal tekdüzeliğini ve düşük gürültü anomali skorunu hesaplar."""
         pil_img = Image.fromarray(rgb_array, mode="RGB")
         pil_img.thumbnail((640, 640), Image.Resampling.LANCZOS)
 
@@ -108,7 +108,7 @@ class ForensicSignalService:
         ela_std = float(np.std(ela_map))
         ela_cv = ela_std / max(ela_mean, 1e-4)
 
-        # Split ELA into 4x4 grid to measure center-vs-background variance consistency
+        # Merkez ile arka plan varyans tutarlılığını ölçmek için ELA haritasını 4x4 ızgaraya böl
         h, w = ela_map.shape
         bh, bw = max(1, h // 4), max(1, w // 4)
         block_means = [
@@ -118,7 +118,7 @@ class ForensicSignalService:
         ]
         block_spread = float(np.std(block_means)) / max(ela_mean, 1e-4)
 
-        # Synthetic smooth portraits exhibit very low ELA mean or artificially uniform blocks
+        # Sentetik pürüzsüz portreler çok düşük ELA ortalaması veya yapay olarak tekdüze bloklar sergiler
         low_ela_sig = _clamp((4.8 - ela_mean) / 4.2 * 100.0)
         uniform_sig = _clamp((0.85 - min(block_spread, 0.85)) / 0.65 * 100.0)
         cv_sig = _clamp((1.15 - min(ela_cv, 1.15)) / 0.75 * 100.0)
@@ -127,10 +127,10 @@ class ForensicSignalService:
 
     @staticmethod
     def _compute_srm_and_chromatic_noise(rgb_array: np.ndarray) -> tuple[float, float]:
-        """Compute SRM residual flatness & RGB noise correlation on native 1:1 center pixels."""
+        """Doğal 1:1 merkez pikselleri üzerinde SRM artığı düzlüğünü ve RGB gürültü korelasyonunu hesaplar."""
         h, w = rgb_array.shape[:2]
         if h >= 512 and w >= 512:
-            # Native 1:1 center crop preserves genuine camera Bayer sensor noise on 12MP+ phone photos
+            # Doğal 1:1 merkez kırpma, 12MP+ telefon fotoğraflarında gerçek kamera Bayer sensör gürültüsünü korur
             y0 = (h - 512) // 2
             x0 = (w - 512) // 2
             work_rgb = rgb_array[y0 : y0 + 512, x0 : x0 + 512].astype(np.float32)
@@ -138,13 +138,13 @@ class ForensicSignalService:
             work_rgb = cv2.resize(rgb_array, (512, 512), interpolation=cv2.INTER_AREA).astype(np.float32)
         gray = cv2.cvtColor(work_rgb, cv2.COLOR_RGB2GRAY)
 
-        # Multi-kernel SRM residual standard deviations
+        # Çok çekirdekli SRM artığı standart sapmaları
         srm_stds = [float(np.std(cv2.filter2D(gray, cv2.CV_32F, kernel))) for kernel in _SRM_KERNELS]
         avg_srm_std = float(np.mean(srm_stds))
-        # Real camera RAW/JPEG shots carry stronger sensor shot noise than diffusion outputs
+        # Gerçek kamera RAW/JPEG çekimleri, difüzyon çıktılarına göre daha güçlü sensör gürültüsü taşır
         srm_score = round(_clamp((7.5 - avg_srm_std) / 6.5 * 86.0 + 6.0, 4.0, 95.0), 1)
 
-        # Cross-channel high-pass residual correlation (Bayer demosaicing fingerprint)
+        # Kanallar arası yüksek geçiren artık korelasyonu (Bayer demosaicing parmak izi)
         r_res = cv2.filter2D(work_rgb[:, :, 0], cv2.CV_32F, _SRM_KERNELS[2]).ravel()
         g_res = cv2.filter2D(work_rgb[:, :, 1], cv2.CV_32F, _SRM_KERNELS[2]).ravel()
         b_res = cv2.filter2D(work_rgb[:, :, 2], cv2.CV_32F, _SRM_KERNELS[2]).ravel()
@@ -153,7 +153,7 @@ class ForensicSignalService:
         gb_corr = float(np.corrcoef(g_res, b_res)[0, 1]) if np.std(g_res) > 1e-4 and np.std(b_res) > 1e-4 else 0.0
         avg_corr = (abs(rg_corr) + abs(gb_corr)) / 2.0
 
-        # Diffusion VAEs often generate either overly coupled (>0.94) or abnormally decoupled (<0.38) channel noise
+        # Difüzyon VAE'leri sıklıkla aşırı bağlı (>0.94) veya anormal derecede ayrık (<0.38) kanal gürültüsü üretir
         if avg_corr > 0.90:
             chroma_score = _clamp((avg_corr - 0.87) / 0.12 * 88.0, 5.0, 92.0)
         elif avg_corr < 0.42:
@@ -165,7 +165,7 @@ class ForensicSignalService:
 
     @staticmethod
     def _compute_local_texture_inconsistency(rgb_array: np.ndarray) -> float:
-        """Detect extreme smooth-vs-sharp local patch variance gaps typical of AI portraits."""
+        """Yapay zeka portrelerine özgü aşırı pürüzsüz-keskin yerel yama varyans farklarını tespit eder."""
         gray = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2GRAY).astype(np.float32)
         work = cv2.resize(gray, (512, 512), interpolation=cv2.INTER_AREA)
 
@@ -187,7 +187,7 @@ class ForensicSignalService:
         return round(_clamp(0.55 * smooth_sig + 0.45 * gap_sig, 4.0, 95.0), 1)
 
     def analyze_spatial_forensics(self, rgb_array: np.ndarray) -> ForensicSignalMetrics:
-        """Run ELA, SRM multi-kernel noise, chromatic correlation, and local texture checks."""
+        """ELA, SRM çok çekirdekli gürültü, kromatik korelasyon ve yerel doku kontrollerini çalıştırır."""
         ela_pct = self._compute_ela_uniformity(rgb_array)
         srm_pct, chroma_pct = self._compute_srm_and_chromatic_noise(rgb_array)
         texture_pct = self._compute_local_texture_inconsistency(rgb_array)

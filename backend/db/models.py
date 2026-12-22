@@ -1,4 +1,4 @@
-"""SQLAlchemy 2.0 ORM models matching the 6 Supabase PostgreSQL tables 1-to-1."""
+"""6 Supabase PostgreSQL tablosuyla bire bir eşleşen SQLAlchemy 2.0 ORM modelleri."""
 
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -36,7 +36,7 @@ def _new_uuid() -> uuid.UUID:
 
 
 class User(Base):
-    """Registered user account (public.users)."""
+    """Kayıtlı kullanıcı hesabı (public.users)."""
 
     __tablename__ = "users"
 
@@ -61,7 +61,7 @@ class User(Base):
 
 
 class UserPreference(Base):
-    """Per-user application and inference preferences (public.user_preferences)."""
+    """Kullanıcı başına uygulama ve çıkarım tercihleri (public.user_preferences)."""
 
     __tablename__ = "user_preferences"
 
@@ -82,7 +82,7 @@ class UserPreference(Base):
 
 
 class Analysis(Base):
-    """Primary visual analysis record (public.analyses)."""
+    """Birincil görsel analiz kaydı (public.analyses)."""
 
     __tablename__ = "analyses"
 
@@ -127,7 +127,7 @@ class Analysis(Base):
 
 
 class AnalysisDetail(Base):
-    """Deep forensic analysis metrics and JSONB overlays (public.analysis_details)."""
+    """Derin adli analiz metrikleri ve JSONB katman verileri (public.analysis_details)."""
 
     __tablename__ = "analysis_details"
 
@@ -163,7 +163,7 @@ class AnalysisDetail(Base):
 
 
 class DetectedPerson(Base):
-    """Normalized per-person bounding box and age estimate (public.detected_persons)."""
+    """Kişi bazlı normalleştirilmiş sınırlayıcı kutu ve yaş tahmini (public.detected_persons)."""
 
     __tablename__ = "detected_persons"
     __table_args__ = (UniqueConstraint("analysis_id", "person_index", name="uq_analysis_person_index"),)
@@ -188,7 +188,7 @@ class DetectedPerson(Base):
 
 
 class DetectedAITag(Base):
-    """Normalized AI metadata tag evidence (public.detected_ai_tags)."""
+    """Normalleştirilmiş yapay zekâ üstveri (metadata) etiket kanıtları (public.detected_ai_tags)."""
 
     __tablename__ = "detected_ai_tags"
 

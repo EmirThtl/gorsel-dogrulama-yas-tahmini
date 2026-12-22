@@ -1,4 +1,4 @@
-"""Data Access Layer for 3NF analyses, analysis_details, detected_persons, and detected_ai_tags."""
+"""3NF analyses, analysis_details, detected_persons ve detected_ai_tags için Veri Erişim Katmanı."""
 
 from datetime import datetime, timedelta, timezone
 import uuid
@@ -11,7 +11,7 @@ from backend.db.models import Analysis, AnalysisDetail, DetectedAITag, DetectedP
 
 
 class AnalysisRepository:
-    """Encapsulates all queries and writes for visual verification records."""
+    """Görsel doğrulama kayıtlarına ait tüm sorgu ve yazma işlemlerini kapsüller."""
 
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -48,7 +48,7 @@ class AnalysisRepository:
         return record
 
     def count_kpis(self, user_id: uuid.UUID | None = None) -> tuple[int, int, int]:
-        """Return (total, verified, risk) counters for history KPI cards."""
+        """Geçmiş KPI kartları için (toplam, doğrulanmış, riskli) sayaçlarını döndürür."""
         base = select(func.count(Analysis.id))
         if user_id is not None:
             base = base.where(Analysis.user_id == user_id)
@@ -69,7 +69,7 @@ class AnalysisRepository:
         page: int = 1,
         page_size: int = 5,
     ) -> tuple[list[Analysis], int]:
-        """Return paginated analyses matching history.html filters and total filtered count."""
+        """history.html filtreleriyle eşleşen sayfalanmış analizleri ve toplam sayıyı döndürür."""
         stmt = select(Analysis).options(
             selectinload(Analysis.details),
             selectinload(Analysis.persons),

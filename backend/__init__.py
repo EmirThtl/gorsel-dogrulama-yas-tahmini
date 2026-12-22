@@ -1,1 +1,1 @@
-"""VisionVerify AI Backend — N-Tier FastAPI Application."""
+"""VisionVerify AI Arka Uç — Katmanlı (N-Tier) FastAPI Uygulaması."""

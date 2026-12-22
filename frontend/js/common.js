@@ -1,8 +1,8 @@
 "use strict";
 
 /**
- * VisionVerify AI — Shared Core Module
- * Live Supabase Auth + RLS Profile/Settings + Strict Route Guards + Forensic Canvas Engine.
+ * VisionVerify AI — Ortak Çekirdek Modülü
+ * Canlı Supabase Kimlik Doğrulama + RLS Profil/Ayarlar + Sıkı Sayfa Koruması + Adli Görüntü Tuval Motoru.
  */
 
 (function initVisionVerifyCore(globalScope) {
@@ -16,7 +16,7 @@
         return override.trim().replace(/\/+$/, "");
       }
     } catch {
-      // Ignore storage access errors
+      // Depolama erişim hatalarını yoksay
     }
     if (globalScope.VISIONVERIFY_API_URL) {
       return String(globalScope.VISIONVERIFY_API_URL).replace(/\/+$/, "");
@@ -64,7 +64,7 @@
   }
 
   /* ------------------------------------------------------------------------
-     Pure Helpers & Toast Notifications
+     Saf Yardımcı Fonksiyonlar, Hata Çevirisi ve Bildirimler
      ------------------------------------------------------------------------ */
 
   function createEl(tag, className, text) {
@@ -135,31 +135,253 @@
     }, 4500);
   }
 
-  function translateAuthError(rawMessage) {
-    const msg = String(rawMessage || "").toLowerCase();
-    if (msg.includes("invalid login credentials")) {
+  function extractRawErrorMessage(errOrMessage) {
+    if (!errOrMessage) {
+      return "";
+    }
+    if (typeof errOrMessage === "string") {
+      return errOrMessage.trim();
+    }
+    if (typeof errOrMessage === "object") {
+      if (typeof errOrMessage.message === "string" && errOrMessage.message.trim()) {
+        return errOrMessage.message.trim();
+      }
+      if (typeof errOrMessage.error_description === "string" && errOrMessage.error_description.trim()) {
+        return errOrMessage.error_description.trim();
+      }
+      if (typeof errOrMessage.detail === "string" && errOrMessage.detail.trim()) {
+        return errOrMessage.detail.trim();
+      }
+    }
+    return String(errOrMessage).trim();
+  }
+
+  function matchKnownAuthMessage(lowerMsg) {
+    if (lowerMsg.includes("invalid login credentials")) {
       return "E-posta adresi veya şifre hatalı.";
     }
-    if (msg.includes("email not confirmed")) {
+    if (lowerMsg.includes("email not confirmed")) {
       return "E-posta adresiniz henüz doğrulanmamış. Lütfen gelen kutunuzdaki onay bağlantısına tıklayın.";
     }
-    if (msg.includes("user already registered") || msg.includes("already been registered")) {
+    if (
+      lowerMsg.includes("user already registered") ||
+      lowerMsg.includes("already been registered") ||
+      lowerMsg.includes("email_exists") ||
+      lowerMsg.includes("user_already_exists")
+    ) {
       return "Bu e-posta adresi ile zaten kayıtlı bir hesap var.";
     }
-    if (msg.includes("password should be at least")) {
+    if (
+      lowerMsg.includes("new password should be different") ||
+      lowerMsg.includes("same_password")
+    ) {
+      return "Yeni şifre mevcut şifrenizle aynı olamaz.";
+    }
+    if (
+      lowerMsg.includes("password should be at least") ||
+      lowerMsg.includes("weak_password")
+    ) {
       return "Şifre en az 6 karakter olmalıdır.";
     }
-    if (msg.includes("rate limit") || msg.includes("too many requests")) {
+    if (
+      lowerMsg.includes("email rate limit exceeded") ||
+      lowerMsg.includes("over_email_send_rate_limit") ||
+      lowerMsg.includes("for security purposes")
+    ) {
+      return "E-posta gönderim sınırı aşıldı. Lütfen kısa bir süre bekleyip tekrar deneyin.";
+    }
+    if (
+      lowerMsg.includes("rate limit") ||
+      lowerMsg.includes("too many requests")
+    ) {
       return "Çok fazla deneme yapıldı. Lütfen kısa bir süre bekleyip tekrar deneyin.";
     }
-    if (msg.includes("invalid email")) {
+    if (
+      lowerMsg.includes("unable to validate email address") ||
+      lowerMsg.includes("invalid email") ||
+      lowerMsg.includes("email_address_invalid")
+    ) {
       return "Lütfen geçerli bir e-posta adresi girin.";
     }
-    return rawMessage || "Kimlik doğrulama sırasında bir hata oluştu.";
+    if (
+      lowerMsg.includes("auth session missing") ||
+      lowerMsg.includes("session missing") ||
+      lowerMsg.includes("session_not_found") ||
+      lowerMsg.includes("refresh token not found") ||
+      lowerMsg.includes("invalid refresh token")
+    ) {
+      return "Aktif oturum bulunamadı veya süresi doldu. Lütfen yeniden giriş yapın.";
+    }
+    if (
+      lowerMsg.includes("jwt expired") ||
+      lowerMsg.includes("token has expired") ||
+      lowerMsg.includes("otp_expired")
+    ) {
+      return "Oturum veya doğrulama bağlantısının süresi doldu. Lütfen tekrar giriş yapın.";
+    }
+    if (
+      lowerMsg.includes("invalid claim") ||
+      lowerMsg.includes("bad_jwt") ||
+      lowerMsg.includes("invalid jwt")
+    ) {
+      return "Oturum doğrulama bilgisi geçersiz. Lütfen çıkış yapıp tekrar giriş yapın.";
+    }
+    if (lowerMsg.includes("email link is invalid or has expired")) {
+      return "E-posta doğrulama bağlantısı geçersiz veya süresi dolmuş.";
+    }
+    if (
+      lowerMsg.includes("signup is disabled") ||
+      lowerMsg.includes("signups not allowed")
+    ) {
+      return "Yeni hesap kaydı şu anda kapalıdır.";
+    }
+    if (lowerMsg.includes("user not found")) {
+      return "Bu e-posta adresine kayıtlı kullanıcı bulunamadı.";
+    }
+    if (lowerMsg.includes("database error saving new user")) {
+      return "Yeni kullanıcı kaydı oluşturulurken veritabanı hatası oluştu. Lütfen tekrar deneyin.";
+    }
+    return null;
+  }
+
+  function translateRuntimeError(errOrMessage, fallbackMessage) {
+    const fallback = fallbackMessage || "İşlem sırasında beklenmeyen bir hata oluştu. Lütfen tekrar deneyin.";
+    const raw = extractRawErrorMessage(errOrMessage);
+    const errName =
+      errOrMessage && typeof errOrMessage === "object" && errOrMessage.name
+        ? String(errOrMessage.name).toLowerCase()
+        : "";
+    const status =
+      errOrMessage && typeof errOrMessage === "object" && typeof errOrMessage.status === "number"
+        ? errOrMessage.status
+        : null;
+
+    if (!raw && !errName) {
+      return fallback;
+    }
+
+    const msg = raw.toLowerCase();
+
+    if (
+      errName === "aborterror" ||
+      msg.includes("aborterror") ||
+      msg.includes("the user aborted a request") ||
+      msg.includes("request was aborted") ||
+      msg.includes("signal is aborted")
+    ) {
+      return "İstek iptal edildi veya zaman aşımına uğradı. Lütfen tekrar deneyin.";
+    }
+
+    if (
+      msg.includes("failed to fetch") ||
+      msg.includes("load failed") ||
+      msg.includes("networkerror") ||
+      msg.includes("network request failed") ||
+      msg.includes("fetch failed") ||
+      msg.includes("err_network") ||
+      msg.includes("err_connection_refused") ||
+      msg.includes("err_internet_disconnected") ||
+      msg.includes("err_name_not_resolved") ||
+      msg.includes("internet connection appears to be offline")
+    ) {
+      return "Sunucuya bağlanılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.";
+    }
+
+    if (msg.includes("timeout") || msg.includes("timed out") || status === 504) {
+      return "Sunucu yanıt süresi doldu (zaman aşımı). Lütfen biraz bekleyip tekrar deneyin.";
+    }
+
+    if (msg.includes("bad gateway") || msg.includes("service unavailable") || status === 502 || status === 503) {
+      return "Sunucu şu anda geçici olarak hizmet veremiyor. Lütfen kısa bir süre sonra tekrar deneyin.";
+    }
+
+    if (msg.includes("payload too large") || msg.includes("request entity too large") || status === 413) {
+      return "Yüklenen dosya boyutu sunucu sınırını aşıyor.";
+    }
+
+    const authTranslated = matchKnownAuthMessage(msg);
+    if (authTranslated) {
+      return authTranslated;
+    }
+
+    if (msg.includes("unauthorized") || status === 401) {
+      return "Oturum süreniz dolmuş veya yetkiniz doğrulanamadı. Lütfen yeniden giriş yapın.";
+    }
+
+    if (
+      msg.includes("row-level security") ||
+      msg.includes("permission denied") ||
+      msg.includes("forbidden") ||
+      status === 403
+    ) {
+      return "Bu işlem için yetkiniz bulunmuyor.";
+    }
+
+    if (msg.includes("duplicate key") || msg.includes("unique constraint") || msg.includes("23505")) {
+      return "Bu kayıt zaten mevcut.";
+    }
+
+    if (msg.includes("not found") && !msg.includes("bulunamadı")) {
+      return "İstenen kayıt veya kaynak bulunamadı.";
+    }
+
+    if (msg.includes("internal server error") || status === 500) {
+      return "Sunucu tarafında beklenmeyen bir hata oluştu. Lütfen daha sonra tekrar deneyin.";
+    }
+
+    if (
+      errName === "syntaxerror" ||
+      msg.includes("unexpected token") ||
+      msg.includes("unexpected end of json")
+    ) {
+      return "Sunucudan gelen yanıt okunamadı. Lütfen tekrar deneyin.";
+    }
+
+    if (errName === "typeerror" || msg.includes("typeerror")) {
+      return "Bağlantı veya veri işleme sırasında bir hata oluştu. Lütfen tekrar deneyin.";
+    }
+
+    // Ham İngilizce sistem/sunucu mesajı sızmasını engelle
+    const englishErrorHints = [
+      "failed to ",
+      "cannot ",
+      "unable to ",
+      "invalid ",
+      "missing ",
+      "unexpected ",
+      "request failed",
+      "server error",
+      "database error",
+      "could not ",
+      "must be ",
+      "is required",
+      "already exists",
+      "connection refused",
+      "connection reset",
+      "bad request",
+    ];
+    if (englishErrorHints.some((hint) => msg.includes(hint))) {
+      return fallback;
+    }
+
+    return raw || fallback;
+  }
+
+  function translateAuthError(rawErrorOrMessage, fallbackMessage) {
+    const fallback = fallbackMessage || "Kimlik doğrulama sırasında bir hata oluştu.";
+    const raw = extractRawErrorMessage(rawErrorOrMessage);
+    if (!raw) {
+      return fallback;
+    }
+    const authTranslated = matchKnownAuthMessage(raw.toLowerCase());
+    if (authTranslated) {
+      return authTranslated;
+    }
+    return translateRuntimeError(rawErrorOrMessage, fallback);
   }
 
   /* ------------------------------------------------------------------------
-     Live Supabase Authentication, Profile & Route Guard
+     Canlı Supabase Kimlik Doğrulama, Profil ve Sayfa Erişim Koruması
      ------------------------------------------------------------------------ */
 
   const DEFAULT_PREFS = Object.freeze({
@@ -232,7 +454,7 @@
   }
 
   function formatRoleLabel(role) {
-    return role === "admin" ? "Admin" : "Kullanıcı";
+    return role === "admin" ? "Yönetici" : "Kullanıcı";
   }
 
   function formatAgeRange(person, compact) {
@@ -318,49 +540,68 @@
           return true;
         }
       } catch {
-        // Stay on login page
+        // Giriş sayfasında kal
       }
       return false;
     },
 
     async signIn(email, password) {
       const sb = getSupabase();
-      const { data, error } = await sb.auth.signInWithPassword({ email, password });
-      if (error) {
-        throw new Error(translateAuthError(error.message));
+      let res;
+      try {
+        res = await sb.auth.signInWithPassword({ email, password });
+      } catch (err) {
+        throw new Error(translateAuthError(err, "Giriş yapılamadı. İnternet bağlantınızı kontrol edin."));
       }
-      return data;
+      if (res.error) {
+        throw new Error(translateAuthError(res.error));
+      }
+      return res.data;
     },
 
     async signUp(fullName, email, password) {
       const sb = getSupabase();
-      const { data, error } = await sb.auth.signUp({
-        email,
-        password,
-        options: {
-          data: { full_name: fullName },
-          emailRedirectTo: `${window.location.origin}/index.html`,
-        },
-      });
-      if (error) {
-        throw new Error(translateAuthError(error.message));
+      let res;
+      try {
+        res = await sb.auth.signUp({
+          email,
+          password,
+          options: {
+            data: { full_name: fullName },
+            emailRedirectTo: `${window.location.origin}/index.html`,
+          },
+        });
+      } catch (err) {
+        throw new Error(translateAuthError(err, "Hesap oluşturulamadı. İnternet bağlantınızı kontrol edin."));
       }
-      return data;
+      if (res.error) {
+        throw new Error(translateAuthError(res.error));
+      }
+      return res.data;
     },
 
     async signOut() {
       const sb = getSupabase();
       imageCache.clear();
-      await sb.auth.signOut();
+      try {
+        await sb.auth.signOut();
+      } catch {
+        // Çıkış sırasında ağ hatası oluşsa bile yönlendirmeye devam et
+      }
     },
 
     async resetPassword(email) {
       const sb = getSupabase();
-      const { error } = await sb.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/settings.html`,
-      });
-      if (error) {
-        throw new Error(translateAuthError(error.message));
+      let res;
+      try {
+        res = await sb.auth.resetPasswordForEmail(email, {
+          redirectTo: `${window.location.origin}/settings.html`,
+        });
+      } catch (err) {
+        throw new Error(translateAuthError(err, "Şifre sıfırlama e-postası gönderilemedi."));
+      }
+      if (res.error) {
+        throw new Error(translateAuthError(res.error, "Şifre sıfırlama e-postası gönderilemedi."));
       }
     },
 
@@ -376,9 +617,14 @@
         throw new Error("Yeni şifre mevcut şifrenizle aynı olamaz.");
       }
 
-      const { data: userData, error: userErr } = await sb.auth.getUser();
-      const authEmail = userData?.user?.email;
-      if (userErr || !authEmail) {
+      let userRes;
+      try {
+        userRes = await sb.auth.getUser();
+      } catch (err) {
+        throw new Error(translateAuthError(err, "Aktif oturum doğrulanamadı. Lütfen yeniden giriş yapın."));
+      }
+      const authEmail = userRes.data?.user?.email;
+      if (userRes.error || !authEmail) {
         throw new Error("Aktif oturum doğrulanamadı. Lütfen yeniden giriş yapın.");
       }
 
@@ -389,76 +635,101 @@
           detectSessionInUrl: false,
         },
       });
-      const { data: verifyData, error: verifyErr } = await verifier.auth.signInWithPassword({
-        email: authEmail,
-        password: currentPassword,
-      });
+      let verifyRes;
+      try {
+        verifyRes = await verifier.auth.signInWithPassword({
+          email: authEmail,
+          password: currentPassword,
+        });
+      } catch (err) {
+        throw new Error(translateAuthError(err, "Mevcut şifre doğrulanırken bağlantı hatası oluştu."));
+      }
 
-      if (verifyErr || !verifyData?.session || !verifyData?.user) {
+      if (verifyRes.error || !verifyRes.data?.session || !verifyRes.data?.user) {
         throw new Error("Mevcut şifreniz yanlış. Şifre güncellenmedi.");
       }
 
-      const { error: updateErr } = await sb.auth.updateUser({ password: newPassword });
-      if (updateErr) {
-        throw new Error(translateAuthError(updateErr.message));
+      let updateRes;
+      try {
+        updateRes = await sb.auth.updateUser({ password: newPassword });
+      } catch (err) {
+        throw new Error(translateAuthError(err, "Şifre güncellenemedi."));
+      }
+      if (updateRes.error) {
+        throw new Error(translateAuthError(updateRes.error, "Şifre güncellenemedi."));
       }
     },
 
     async updateProfileAndPrefs(userId, profileUpdates, prefUpdates) {
       const sb = getSupabase();
 
-      const { data: updatedProfile, error: profErr } = await sb
-        .from("users")
-        .update({
-          full_name: profileUpdates.full_name,
-          email: profileUpdates.email.toLowerCase(),
-        })
-        .eq("id", userId)
-        .select("id, full_name, email, role, avatar_url")
-        .single();
-
-      if (profErr) {
-        throw new Error(profErr.message || "Profil bilgileri güncellenemedi.");
+      let profRes;
+      try {
+        profRes = await sb
+          .from("users")
+          .update({
+            full_name: profileUpdates.full_name,
+            email: profileUpdates.email.toLowerCase(),
+          })
+          .eq("id", userId)
+          .select("id, full_name, email, role, avatar_url")
+          .single();
+      } catch (err) {
+        throw new Error(translateRuntimeError(err, "Profil bilgileri güncellenemedi."));
       }
 
-      const { data: updatedPrefs, error: prefErr } = await sb
-        .from("user_preferences")
-        .upsert({ user_id: userId, ...prefUpdates }, { onConflict: "user_id" })
-        .select("auto_pdf_report, save_history, email_notifications, default_analysis_mode, hardware_policy, min_person_confidence")
-        .single();
-
-      if (prefErr) {
-        throw new Error(prefErr.message || "Uygulama tercihleri kaydedilemedi.");
+      if (profRes.error) {
+        throw new Error(translateRuntimeError(profRes.error, "Profil bilgileri güncellenemedi."));
       }
 
-      return { profile: updatedProfile, preferences: updatedPrefs };
+      let prefRes;
+      try {
+        prefRes = await sb
+          .from("user_preferences")
+          .upsert({ user_id: userId, ...prefUpdates }, { onConflict: "user_id" })
+          .select("auto_pdf_report, save_history, email_notifications, default_analysis_mode, hardware_policy, min_person_confidence")
+          .single();
+      } catch (err) {
+        throw new Error(translateRuntimeError(err, "Uygulama tercihleri kaydedilemedi."));
+      }
+
+      if (prefRes.error) {
+        throw new Error(translateRuntimeError(prefRes.error, "Uygulama tercihleri kaydedilemedi."));
+      }
+
+      return { profile: profRes.data, preferences: prefRes.data };
     },
 
     async updateEnginePrefs(userId, hardwarePolicy, minConfidence) {
       const sb = getSupabase();
-      const { data, error } = await sb
-        .from("user_preferences")
-        .upsert(
-          {
-            user_id: userId,
-            hardware_policy: hardwarePolicy,
-            min_person_confidence: minConfidence,
-          },
-          { onConflict: "user_id" }
-        )
-        .select("auto_pdf_report, save_history, email_notifications, default_analysis_mode, hardware_policy, min_person_confidence")
-        .single();
-
-      if (error) {
-        throw new Error(error.message || "Donanım tercihleri kaydedilemedi.");
+      let res;
+      try {
+        res = await sb
+          .from("user_preferences")
+          .upsert(
+            {
+              user_id: userId,
+              hardware_policy: hardwarePolicy,
+              min_person_confidence: minConfidence,
+            },
+            { onConflict: "user_id" }
+          )
+          .select("auto_pdf_report, save_history, email_notifications, default_analysis_mode, hardware_policy, min_person_confidence")
+          .single();
+      } catch (err) {
+        throw new Error(translateRuntimeError(err, "Donanım tercihleri kaydedilemedi."));
       }
-      return data;
+
+      if (res.error) {
+        throw new Error(translateRuntimeError(res.error, "Donanım tercihleri kaydedilemedi."));
+      }
+      return res.data;
     },
   };
 
   /* ------------------------------------------------------------------------
-     Procedural Offline Avatar & Temporary Preview Analysis Store
-     (Replaced by Python FastAPI + Supabase analyses in next phase)
+     Prosedürel Çevrimdışı Avatar ve Geçici Önizleme Analiz Deposu
+     (Canlı ortamda Python FastAPI + Supabase analizleri ile kullanılır)
      ------------------------------------------------------------------------ */
 
   function generateStudentAvatar() {
@@ -611,7 +882,7 @@
           { index: 2, label: "Kişi #02", group: "Genç Yetişkin", age: 28, confidence: 91.4, bboxNorm: { x1: 0.52, y1: 0.36, x2: 0.69, y2: 0.66 } },
         ],
         demographics: "Genç Yetişkin Grubu (18-30 Yaş)",
-        forensicSummary: "Görsel klasik görüntü işleme, metadata ve derin öğrenme modelleri ile taranmıştır. Yapay zeka izi, copy-move sahteciliği veya meta manipülasyonu bulunmamıştır.",
+        forensicSummary: "Görsel klasik görüntü işleme, üst veri (metadata) ve derin öğrenme modelleri ile taranmıştır. Yapay zeka izi, kopyala-yapıştır (copy-move) sahteciliği veya üst veri manipülasyonu bulunmamıştır.",
       },
       {
         id: "VV-2026-0039",
@@ -626,7 +897,7 @@
         sha256: "f3c2d8a1...5e9b4410",
         verified: false,
         trustScore: 44.8,
-        classic: { isForged: true, copyMovePct: 24.6, thresholdPct: 15.0, matches: 142, riskLabel: "Yüksek Copy-Move Şüphesi" },
+        classic: { isForged: true, copyMovePct: 24.6, thresholdPct: 15.0, matches: 142, riskLabel: "Yüksek Kopyala-Yapıştır Şüphesi" },
         ai: { isAi: true, xceptionFakePct: 78.4, cnnFakePct: 71.2, verdict: "AI Üretimi / Manipülasyon Şüphesi Yüksek" },
         metadata: {
           hasExif: false,
@@ -662,7 +933,7 @@
           }
         }
       } catch {
-        // Fallback to seed records
+        // Başlangıç kayıtlarına geri dön
       }
       const seeded = buildSeedRecords();
       demoStore.saveRecords(userId, seeded);
@@ -672,7 +943,7 @@
       try {
         localStorage.setItem(recordsKeyForUser(userId), JSON.stringify(records.slice(0, 20)));
       } catch {
-        // Ignore storage quota overflow
+        // Depolama kotası aşımı hatalarını yoksay
       }
     },
     addRecord(userId, record) {
@@ -688,7 +959,7 @@
   };
 
   /* ------------------------------------------------------------------------
-     Shared Forensic Canvas Renderer & Export
+     Ortak Adli Görüntü Tuval Çizicisi ve Dışa Aktarma
      ------------------------------------------------------------------------ */
 
   function loadImage(url) {
@@ -722,7 +993,7 @@
     const centerX = Math.round((anchorBox.x1 + anchorBox.x2) / 2 - w / 2);
     const safeX = Math.max(6, Math.min(centerX, ctx.canvas.width - w - 6));
 
-    // Candidate Y positions ordered by closeness to the person's own face (above, below, slight nudges)
+    // Kişinin kendi yüzüne yakınlığa göre sıralanmış aday Y konumları (üst, alt, hafif kaydırmalar)
     const step = h + 3;
     const candidatesY = [
       anchorBox.y1 - h - 4,
@@ -806,7 +1077,7 @@
       };
     });
 
-    // Pass 1: draw all clean face frames and subtle landmarks first
+    // Aşama 1: Önce tüm temiz yüz çerçevelerini ve zarif işaret noktalarını çiz
     persons.forEach((person, idx) => {
       const color = FACE_PALETTE[idx % FACE_PALETTE.length];
       const box = boxes[idx];
@@ -826,7 +1097,7 @@
       }
     });
 
-    // Pass 2: draw compact Person + Age labels on top (no ID or confidence clutter)
+    // Aşama 2: Üste sade Kişi + Yaş etiketlerini çiz (ID veya güven karmaşası olmadan)
     persons.forEach((person, idx) => {
       const color = FACE_PALETTE[idx % FACE_PALETTE.length];
       const box = boxes[idx];
@@ -918,7 +1189,7 @@
         drawKeypointsLayer(ctx, record, true);
       }
     } catch (err) {
-      showToast(err.message || "Görsel önizlemesi çizilemedi.", "error");
+      showToast(translateRuntimeError(err, "Görsel önizlemesi çizilemedi."), "error");
     }
   }
 
@@ -926,7 +1197,7 @@
     if (!record) {
       return;
     }
-    const clean = { ...record, imageUrl: "[embedded_image_omitted]" };
+    const clean = { ...record, imageUrl: "[gömülü_görsel_hariç_tutuldu]" };
     const blob = new Blob([JSON.stringify(clean, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -978,18 +1249,27 @@
       if (token) {
         headers.set("Authorization", `Bearer ${token}`);
       }
-      return fetch(`${API_CONFIG.apiBaseUrl}${path}`, {
-        method: opts.method || "GET",
-        headers,
-        body: opts.body,
-        cache: "no-store",
-      });
+      try {
+        return await fetch(`${API_CONFIG.apiBaseUrl}${path}`, {
+          method: opts.method || "GET",
+          headers,
+          body: opts.body,
+          cache: "no-store",
+        });
+      } catch (fetchErr) {
+        throw new Error(
+          translateRuntimeError(
+            fetchErr,
+            "Analiz sunucusuna bağlanılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin."
+          )
+        );
+      }
     };
 
     const token = await resolveFreshAccessToken(false);
     let response = await sendWithToken(token);
 
-    // If token just expired or was rotated, refresh Supabase session once and retry
+    // Belirteç süresi yeni dolduysa veya yenilendiyse Supabase oturumunu bir kez tazeleyip isteği tekrarla
     if (response.status === 401) {
       const freshToken = await resolveFreshAccessToken(true);
       if (freshToken && freshToken !== token) {
@@ -1002,7 +1282,13 @@
     }
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
-      const err = new Error(payload.detail || `API hatası (HTTP ${response.status}).`);
+      const rawDetail = payload.detail || `API hatası (HTTP ${response.status}).`;
+      const err = new Error(
+        translateRuntimeError(
+          { message: rawDetail, status: response.status },
+          `Sunucu hatası oluştu (HTTP ${response.status}).`
+        )
+      );
       err.status = response.status;
       throw err;
     }
@@ -1069,6 +1355,8 @@
     makeShortHash,
     delay,
     showToast,
+    translateAuthError,
+    translateRuntimeError,
     renderForensicCanvas,
     drawEmptyCanvas,
     exportJson,

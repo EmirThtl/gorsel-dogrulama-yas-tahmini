@@ -1,4 +1,4 @@
-"""Visual analysis, archive history, and forensic detail endpoints (strictly per-user isolated)."""
+"""Görsel analiz, arşiv geçmişi ve adli detay uç noktaları (kullanıcı bazında sıkı şekilde izole)."""
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from sqlalchemy.orm import Session
@@ -10,7 +10,7 @@ from backend.repositories.analysis_repository import AnalysisRepository
 from backend.schemas.api_schemas import AnalysisRecordResponse, HistoryListResponse
 from backend.services.analysis_orchestrator import AnalysisOrchestrator
 
-router = APIRouter(prefix="/api", tags=["Analyses"])
+router = APIRouter(prefix="/api", tags=["Analizler"])
 
 
 def _get_orchestrator(session: Session = Depends(get_db_session)) -> AnalysisOrchestrator:
@@ -30,7 +30,7 @@ async def analyze_image(
     current_user: User = Depends(get_required_current_user),
     orchestrator: AnalysisOrchestrator = Depends(_get_orchestrator),
 ) -> AnalysisRecordResponse:
-    """Execute 6-stage verification pipeline and persist result under the signed-in user."""
+    """6 aşamalı doğrulama hattını çalıştırır ve sonucu oturum açmış kullanıcı adına kaydeder."""
     raw_bytes = await file.read()
     min_conf = (
         current_user.preferences.min_person_confidence
@@ -65,7 +65,7 @@ def list_analyses(
     current_user: User = Depends(get_required_current_user),
     orchestrator: AnalysisOrchestrator = Depends(_get_orchestrator),
 ) -> HistoryListResponse:
-    """List filtered, paginated analyses owned strictly by the authenticated user."""
+    """Yalnızca kimliği doğrulanmış kullanıcıya ait filtrelenmiş ve sayfalanmış analizleri listeler."""
     _set_private_no_store(response)
     return orchestrator.get_history(
         user_id=current_user.id,
@@ -85,6 +85,6 @@ def get_analysis_detail(
     current_user: User = Depends(get_required_current_user),
     orchestrator: AnalysisOrchestrator = Depends(_get_orchestrator),
 ) -> AnalysisRecordResponse:
-    """Fetch complete forensic report by report_code owned strictly by the authenticated user."""
+    """Yalnızca kimliği doğrulanmış kullanıcıya ait eksiksiz adli raporu report_code ile getirir."""
     _set_private_no_store(response)
     return orchestrator.get_detail(report_code, user_id=current_user.id)

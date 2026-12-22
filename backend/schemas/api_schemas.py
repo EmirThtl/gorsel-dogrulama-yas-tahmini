@@ -1,10 +1,10 @@
-"""Pydantic v2 request/response DTO contracts aligned with VisionVerify AI frontend."""
+"""VisionVerify AI ön yüzü ile uyumlu Pydantic v2 istek/yanıt DTO sözleşmeleri."""
 
 from typing import Any, Literal
 
 from pydantic import BaseModel, EmailStr, Field
 
-# --- Auth & User Settings DTOs ---
+# --- Kimlik Doğrulama ve Kullanıcı Ayarları DTO'ları ---
 
 
 class RegisterRequest(BaseModel):
@@ -61,7 +61,7 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(min_length=8, max_length=128)
 
 
-# --- Analysis Response DTOs (Exact Frontend Contract) ---
+# --- Analiz Yanıt DTO'ları (Ön Yüz Sözleşmesi ile Bire Bir Uyumlu) ---
 
 
 class BBoxNormSchema(BaseModel):
@@ -124,9 +124,9 @@ class PersonItemSchema(BaseModel):
 
 
 class AnalysisRecordResponse(BaseModel):
-    """Unified analysis DTO consumed by index.html, history.html, and details.html."""
+    """index.html, history.html ve details.html tarafından kullanılan birleşik analiz DTO'su."""
 
-    id: str  # report_code (e.g. VV-2026-0042)
+    id: str  # report_code (ör. VV-2026-0042)
     dbId: str
     imageUrl: str
     filename: str

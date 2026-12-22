@@ -11,8 +11,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400..600,0..1,0" rel="stylesheet">
 
-  <link rel="stylesheet" href="./css/common.css">
-  <link rel="stylesheet" href="./css/details.css">
+  <link rel="stylesheet" href="./css/common.css?v=20261222a">
+  <link rel="stylesheet" href="./css/details.css?v=20261222a">
 </head>
 <body class="auth-pending">
   <header class="topbar" role="banner">
@@ -103,7 +103,7 @@
     </div>
 
     <div class="detail-grid">
-      <!-- Left Evidence Column -->
+      <!-- Sol Kanıt Görseli Sütunu -->
       <article class="panel-card">
         <h2 class="panel-heading">Kanıt Görseli &amp; İnceleme Katmanları</h2>
 
@@ -114,14 +114,14 @@
         <div class="segmented-bar" role="tablist" aria-label="Kanıt katman seçimi">
           <button type="button" class="seg-btn" data-detail-layer="original">Orijinal</button>
           <button type="button" class="seg-btn active" data-detail-layer="faces">Yüz Tespiti (Aktif)</button>
-          <button type="button" class="seg-btn" data-detail-layer="copymove">Copy-Move Eşleşme Haritası</button>
+          <button type="button" class="seg-btn" data-detail-layer="copymove">Kopyala-Yapıştır (Copy-Move) Haritası</button>
           <button type="button" class="seg-btn" data-detail-layer="keypoints">Öznitelik Noktaları</button>
         </div>
 
         <div id="detail-spec-strip" class="spec-strip"></div>
       </article>
 
-      <!-- Right Deep Forensic Findings -->
+      <!-- Sağ Derinlemesine Adli Bulgular Sütunu -->
       <article class="panel-card">
         <h2 class="panel-heading">Derinlemesine Adli Bulgular</h2>
 
@@ -137,7 +137,7 @@
           <h3 class="finding-title">1. Klasik Görüntü İşleme (ORB &amp; AKAZE)</h3>
           <div class="sub-card-split">
             <div class="sub-card-lines">
-              <p>Copy-Move Analizi: <strong id="detail-classic-rate"></strong></p>
+              <p>Kopyala-Yapıştır (Copy-Move) Analizi: <strong id="detail-classic-rate"></strong></p>
               <p>Anahtar Nokta Yoğunluğu: <strong id="detail-classic-points"></strong></p>
             </div>
             <svg class="detail-signal-svg" viewBox="0 0 110 38" aria-hidden="true">
@@ -169,7 +169,7 @@
         </div>
 
         <div class="sub-card">
-          <h3 class="finding-title">3. Metadata &amp; AI Tag Analizi</h3>
+          <h3 class="finding-title">3. Üst Veri (Metadata) &amp; AI Etiket Analizi</h3>
           <dl id="detail-meta-grid" class="meta-kv-grid"></dl>
         </div>
 
@@ -183,7 +183,7 @@
   </main>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js" defer></script>
-  <script src="./js/common.js?v=20261221b" defer></script>
-  <script src="./js/details.js?v=20261221b" defer></script>
+  <script src="./js/common.js?v=20261222a" defer></script>
+  <script src="./js/details.js?v=20261222a" defer></script>
 </body>
 </html>

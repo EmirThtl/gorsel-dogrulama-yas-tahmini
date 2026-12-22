@@ -1,8 +1,8 @@
 "use strict";
 
 /**
- * VisionVerify AI — Protected Analysis Dashboard Controller (index.html)
- * Connects live to https://api.emirthtl.me with Supabase Auth Bearer JWT.
+ * VisionVerify AI — Korumalı Analiz Paneli Denetleyicisi (index.html)
+ * Supabase Auth Bearer JWT ile https://api.emirthtl.me adresine canlı bağlanır.
  */
 
 (function initDashboardPage(VV) {
@@ -131,7 +131,7 @@
       dom.verdictTitle.textContent = "GÖRSEL DOĞRULANDI";
       dom.verdictSub.textContent = `Güven Skoru: %${record.trustScore.toFixed(1)} - Kamera EXIF mevcut, manipülasyon veya AI izi bulunmadı`;
     } else {
-      dom.verdictTitle.textContent = "DÜŞÜK RİSK (METADATA EKSİK)";
+      dom.verdictTitle.textContent = "DÜŞÜK RİSK (ÜST VERİ EKSİK)";
       dom.verdictSub.textContent = `Güven Skoru: %${record.trustScore.toFixed(1)} - Belirgin AI izi yok ancak EXIF/C2PA bulunmadığından nötr değerlendirildi`;
     }
 
@@ -234,7 +234,7 @@
       renderRecentList([]);
       renderEmptyState();
       VV.showToast(
-        (err && err.message) || "API sunucusuna (api.emirthtl.me) bağlanılamadı.",
+        VV.translateRuntimeError(err, "API sunucusuna (api.emirthtl.me) bağlanılamadı."),
         err && err.status === 401 ? "error" : "info"
       );
     }
@@ -269,7 +269,7 @@
         prefs.save_history !== false
       );
 
-      dom.scanStep.textContent = "Supabase Storage & DB kaydı tamamlandı";
+      dom.scanStep.textContent = "Supabase depolama ve veritabanı kaydı tamamlandı";
       dom.scanPct.textContent = "%100";
       dom.scanFill.style.width = "100%";
 
@@ -281,7 +281,7 @@
       renderRecentList(history.items);
       VV.showToast(`Canlı analiz tamamlandı ve kaydedildi: #${record.id}`, "success");
     } catch (err) {
-      VV.showToast(err.message || "Analiz sunucusuna ulaşılamadı.", "error");
+      VV.showToast(VV.translateRuntimeError(err, "Analiz sunucusuna ulaşılamadı."), "error");
     } finally {
       pageState.isAnalyzing = false;
       dom.btnAnalyze.disabled = false;

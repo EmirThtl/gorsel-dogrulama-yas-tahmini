@@ -1,5 +1,5 @@
 /* ==========================================================================
-   VisionVerify AI — Shared Theme Tokens, Topbar, Buttons, Cards & Utilities
+   VisionVerify AI — Ortak Tema Değişkenleri, Üst Çubuk, Butonlar, Kartlar ve Yardımcılar
    ========================================================================== */
 
 :root {
@@ -121,7 +121,7 @@ body.auth-pending {
 }
 
 /* ==========================================================================
-   Shared Top Navigation Bar
+   Ortak Üst Gezinme Çubuğu
    ========================================================================== */
 
 .topbar {
@@ -284,7 +284,7 @@ body.auth-pending {
 }
 
 /* ==========================================================================
-   Shared Page Shell, Panels, Cards & Form Elements
+   Ortak Sayfa İskeleti, Paneller, Kartlar ve Form Öğeleri
    ========================================================================== */
 
 .app-shell {
@@ -422,7 +422,7 @@ body.auth-pending {
 }
 
 /* ==========================================================================
-   Shared Buttons, Badges & Toast
+   Ortak Butonlar, Rozetler ve Bildirim Çubuğu
    ========================================================================== */
 
 .btn {
@@ -622,7 +622,7 @@ select:focus-visible {
 }
 
 /* ==========================================================================
-   Shared Responsive Topbar & Print Mode
+   Ortak Duyarlı Üst Çubuk ve Yazdırma Modu
    ========================================================================== */
 
 @media (max-width: 900px) {

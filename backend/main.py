@@ -1,4 +1,4 @@
-"""FastAPI application entry point for local RTX 3050 and Render + Supabase cloud."""
+"""Yerel RTX 3050 ve Render + Supabase bulut ortamı için FastAPI uygulama giriş noktası."""
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -18,7 +18,7 @@ from backend.db.database import init_db
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
-    """Initialize local DB fallback (if SQLite) and Singleton AIModelManager."""
+    """Yerel veritabanı yedeğini (SQLite ise) ve Singleton AIModelManager örneğini başlatır."""
     settings = get_settings()
     init_db()
     manager = AIModelManager.get_instance(settings)
@@ -27,7 +27,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
 
 
 def create_app() -> FastAPI:
-    """Create and configure FastAPI application with CORS and N-Tier routers."""
+    """CORS ve çok katmanlı yönlendiriciler ile FastAPI uygulamasını oluşturur ve yapılandırır."""
     settings = get_settings()
     app = FastAPI(
         title=settings.app_name,

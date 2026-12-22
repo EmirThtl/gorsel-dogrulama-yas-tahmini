@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * VisionVerify AI — Live Supabase Account & Settings Controller (settings.html)
+ * VisionVerify AI — Canlı Supabase Hesap ve Ayarlar Denetleyicisi (settings.html)
  */
 
 (function initSettingsPage(VV) {
@@ -89,7 +89,7 @@
         hydrateForm(res.profile, res.preferences);
         VV.showToast("Hesap bilgileri ve tercihler Supabase veritabanına kaydedildi.", "success");
       } catch (err) {
-        VV.showToast(err.message || "Bilgiler kaydedilemedi.", "error");
+        VV.showToast(VV.translateRuntimeError(err, "Bilgiler kaydedilemedi."), "error");
       }
     });
 
@@ -119,7 +119,7 @@
         dom.passwordForm.reset();
         VV.showToast("Mevcut şifre doğrulandı ve yeni şifreniz güncellendi.", "success");
       } catch (err) {
-        VV.showToast(err.message || "Şifre güncellenemedi.", "error");
+        VV.showToast(VV.translateAuthError(err, "Şifre güncellenemedi."), "error");
       } finally {
         if (submitBtn) {
           submitBtn.disabled = false;

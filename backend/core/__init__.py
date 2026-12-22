@@ -1,1 +1,1 @@
-"""Core infrastructure: settings, exceptions, security, and Singleton model manager."""
+"""Çekirdek altyapı: ayarlar, özel istisnalar, güvenlik ve Singleton model yöneticisi."""

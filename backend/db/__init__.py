@@ -1,1 +1,1 @@
-"""Database session and ORM models aligned with Supabase PostgreSQL."""
+"""Supabase PostgreSQL ile uyumlu veritabanı oturumu ve ORM modelleri."""

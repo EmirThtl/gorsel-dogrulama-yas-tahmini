@@ -1,4 +1,4 @@
-"""White-Box unit and integration tests for VisionVerify AI N-Tier backend."""
+"""VisionVerify AI N-Katmanlı arka ucu için Beyaz Kutu (White-Box) birim ve entegrasyon testleri."""
 
 import io
 
@@ -50,7 +50,7 @@ from backend.services.metadata_service import MetadataScannerService
 
 
 def _make_png_bytes(width: int = 240, height: int = 180, ai_param: str | None = None) -> bytes:
-    """Create a synthetic in-memory PNG with optional Stable Diffusion tEXt chunk."""
+    """İsteğe bağlı Stable Diffusion tEXt bloğu içeren bellek içi sentetik PNG oluşturur."""
     img = Image.new("RGB", (width, height), color=(35, 65, 95))
     buf = io.BytesIO()
     if ai_param:
@@ -63,7 +63,7 @@ def _make_png_bytes(width: int = 240, height: int = 180, ai_param: str | None = 
 
 
 def test_singleton_model_manager_loads_once() -> None:
-    """White-Box: verify AIModelManager Singleton identity and single model load."""
+    """Beyaz Kutu: AIModelManager Singleton kimliğini ve modelin yalnızca bir kez yüklendiğini doğrular."""
     AIModelManager.reset_for_testing()
     settings = Settings(device_mode="cpu", use_fp16=True)
     m1 = AIModelManager.get_instance(settings)
@@ -85,7 +85,7 @@ def test_singleton_model_manager_loads_once() -> None:
 
 
 def test_image_loader_magic_bytes_validation() -> None:
-    """White-Box: verify valid PNG passes and non-image payload raises UnsupportedImageError."""
+    """Beyaz Kutu: geçerli PNG'nin geçtiğini ve görsel olmayan verinin UnsupportedImageError fırlattığını doğrular."""
     loader = ImageLoaderService(Settings(max_upload_mb=5))
     loaded = loader.load("sample.png", _make_png_bytes())
     assert loaded.file_format == "PNG"
@@ -98,7 +98,7 @@ def test_image_loader_magic_bytes_validation() -> None:
 
 
 def test_metadata_scanner_detects_png_ai_tag_chunk() -> None:
-    """White-Box: verify MetadataScannerService detects Stable Diffusion tEXt chunk."""
+    """Beyaz Kutu: MetadataScannerService'in Stable Diffusion tEXt bloğunu tespit ettiğini doğrular."""
     loader = ImageLoaderService()
     png_bytes = _make_png_bytes(ai_param="Steps: 30, Sampler: Euler a, Stable Diffusion XL")
     loaded = loader.load("sd_output.png", png_bytes)
@@ -110,7 +110,7 @@ def test_metadata_scanner_detects_png_ai_tag_chunk() -> None:
 
 
 def test_classic_forgery_orb_akaze_service() -> None:
-    """White-Box: verify OpenCV ORB/AKAZE analysis executes cleanly on decoded image."""
+    """Beyaz Kutu: OpenCV ORB/AKAZE analizinin çözümlenmiş görsel üzerinde temiz çalıştığını doğrular."""
     loader = ImageLoaderService()
     loaded = loader.load("clean.png", _make_png_bytes(320, 240))
     result = ClassicForgeryService().analyze(loaded)
@@ -121,7 +121,7 @@ def test_classic_forgery_orb_akaze_service() -> None:
 
 
 def test_full_ntier_auth_settings_and_analysis_persistence() -> None:
-    """White-Box integration: health -> register -> login -> settings -> analyze -> history -> detail."""
+    """Beyaz Kutu entegrasyon: sağlık -> kayıt -> giriş -> ayarlar -> analiz -> geçmiş -> detay."""
     AIModelManager.reset_for_testing()
     engine = create_engine(
         "sqlite:///:memory:",
@@ -138,12 +138,12 @@ def test_full_ntier_auth_settings_and_analysis_persistence() -> None:
 
     try:
         with session_local() as session:
-            # 1. Health endpoint
+            # 1. Sağlık uç noktası
             health = get_health(session=session)
             assert health.status == "ok"
             assert health.database_connected is True
 
-            # 2. Auth register & login
+            # 2. Kimlik doğrulama: kayıt ve giriş
             auth_service = AuthService(UserRepository(session))
             reg = register(
                 RegisterRequest(
@@ -162,7 +162,7 @@ def test_full_ntier_auth_settings_and_analysis_persistence() -> None:
             )
             assert logged_in.user.id == reg.user.id
 
-            # 3. Settings update
+            # 3. Ayar güncellemesi
             user_entity = auth_service.get_user(reg.user.id)
             updated = update_profile(
                 UpdateProfileRequest(
@@ -179,7 +179,7 @@ def test_full_ntier_auth_settings_and_analysis_persistence() -> None:
             assert updated.full_name == "Emir Can T."
             assert updated.preferences.default_analysis_mode == "forensic"
 
-            # 4. Run full 6-stage analysis & persist across 4 normalized tables
+            # 4. 6 aşamalı tam analizi çalıştır ve 4 normalize tabloya kaydet
             orchestrator = AnalysisOrchestrator(
                 AnalysisRepository(session),
                 settings=Settings(lightweight_mode=True),
@@ -195,7 +195,7 @@ def test_full_ntier_auth_settings_and_analysis_persistence() -> None:
             assert not created.imageUrl.startswith("data:image/")
             assert created.imageUrl.startswith(("storage://", "https://"))
 
-            # 5. History route with KPI, pagination & strict per-user isolation
+            # 5. KPI, sayfalama ve sıkı kullanıcı izolasyonu ile geçmiş uç noktası
             hist_resp = Response()
             history = list_analyses(
                 response=hist_resp,
@@ -212,7 +212,7 @@ def test_full_ntier_auth_settings_and_analysis_persistence() -> None:
             assert history.kpi.total == 1
             assert history.items[0].id == created.id
 
-            # 6. Detail route by report_code (owner succeeds)
+            # 6. report_code ile detay uç noktası (sahip kullanıcı başarılı olur)
             detail_resp = Response()
             detail = get_analysis_detail(
                 report_code=created.id,
@@ -223,7 +223,7 @@ def test_full_ntier_auth_settings_and_analysis_persistence() -> None:
             assert detail.id == created.id
             assert detail.filename == "kampus_test.png"
 
-            # 7. Second user cannot see first user's history or report detail (IDOR blocked)
+            # 7. İkinci kullanıcı ilk kullanıcının geçmişini veya rapor detayını göremez (IDOR engellendi)
             reg_b = register(
                 RegisterRequest(
                     full_name="Test User B",
@@ -239,7 +239,7 @@ def test_full_ntier_auth_settings_and_analysis_persistence() -> None:
                 user_id=user_b.id,
                 analysis_mode="standard",
             )
-            # Also persist an orphan record (user_id=None) and ensure neither user sees it
+            # Ayrıca sahipsiz (user_id=None) bir kayıt ekle ve hiçbir kullanıcının bunu görmediğini doğrula
             orchestrator.run_and_persist(
                 filename="orphan.png",
                 raw_bytes=_make_png_bytes(320, 240),
@@ -274,7 +274,7 @@ def test_full_ntier_auth_settings_and_analysis_persistence() -> None:
 
 
 def test_forensic_signal_branches_are_independent() -> None:
-    """White-Box: verify FFT/DCT (Model 1 fallback) and ELA/SRM/Texture (Model 2) run independently."""
+    """Beyaz Kutu: FFT/DCT (Model 1 yedeği) ve ELA/SRM/Doku (Model 2) dallarının bağımsız çalıştığını doğrular."""
     import numpy as np
 
     rng = np.random.default_rng(42)
@@ -282,7 +282,7 @@ def test_forensic_signal_branches_are_independent() -> None:
     synthetic_smooth[:, :, 0] = 110
     synthetic_smooth[:, :, 1] = 125
     synthetic_smooth[:, :, 2] = 140
-    # Add sharp center patch to mimic sharp subject over ultra-smooth diffusion background
+    # Aşırı pürüzsüz difüzyon arka planı üzerindeki keskin özneyi taklit etmek için keskin merkez yaması ekle
     synthetic_smooth[100:220, 100:220, :] = rng.integers(80, 190, size=(120, 120, 3), dtype=np.uint8)
 
     service = ForensicSignalService()
@@ -295,7 +295,7 @@ def test_forensic_signal_branches_are_independent() -> None:
 
 
 def test_hf_id2label_ai_probability_extraction() -> None:
-    """White-Box: verify SigLIP (ai/hum) and Swin (artificial/human) id2label probability extraction."""
+    """Beyaz Kutu: SigLIP (ai/hum) ve Swin (artificial/human) id2label olasılık çıkarımını doğrular."""
     id2label = {0: "artificial", 1: "human"}
     prob = _extract_ai_probability_from_logits([0.91, 0.09], id2label)
     assert prob == pytest.approx(0.91, abs=1e-4)
@@ -310,7 +310,7 @@ def test_hf_id2label_ai_probability_extraction() -> None:
 
 
 def test_missing_exif_is_neutral_and_caps_trust_score() -> None:
-    """White-Box: verify missing EXIF does not claim verified authenticity."""
+    """Beyaz Kutu: eksik EXIF bilgisinin doğrulanmış gerçeklik iddia etmediğini doğrular."""
     loader = ImageLoaderService()
     loaded = loader.load("no_exif.png", _make_png_bytes(320, 240))
     meta = MetadataScannerService().scan(loaded)
@@ -325,10 +325,10 @@ def test_missing_exif_is_neutral_and_caps_trust_score() -> None:
 
 
 def test_dual_ai_consensus_protects_real_phone_photos_and_catches_whatsapp_ai() -> None:
-    """White-Box: RAIW ONNX + Swin consensus achieves 7/7 separation across real and AI photos."""
+    """Beyaz Kutu: RAIW ONNX + Swin mutabakatının gerçek ve yapay zeka fotoğraflarında 7/7 ayrım sağladığını doğrular."""
     import numpy as np
 
-    # 1. Portrait (1200x1599) gets full + upper_center + native_detail; 19MP crowd avoids tiny 1% patch
+    # 1. Portre (1200x1599) full + upper_center + native_detail alır; 19MP kalabalık sahne %1'lik küçük yamadan kaçınır
     pil_portrait = Image.new("RGB", (1200, 1599), color=(115, 110, 105))
     views_portrait = _build_hf_inspection_views(pil_portrait, np.asarray(pil_portrait), face_cascade=None)
     assert [name for name, _ in views_portrait] == ["full", "upper_center", "native_detail"]
@@ -337,11 +337,11 @@ def test_dual_ai_consensus_protects_real_phone_photos_and_catches_whatsapp_ai() 
     views_crowd = _build_hf_inspection_views(pil_crowd, np.asarray(pil_crowd), face_cascade=None)
     assert [name for name, _ in views_crowd] == ["full", "upper_center"]
 
-    # 2. Multi-view fusion boosts compressed AI crops without inflating clean real photos
+    # 2. Çoklu görünüm birleştirmesi temiz gerçek fotoğrafları şişirmeden sıkıştırılmış AI kırpmalarını güçlendirir
     assert _fuse_hf_view_scores({"full": 25.5, "face_portrait": 72.0, "native_detail": 64.0}) >= 65.0
     assert _fuse_hf_view_scores({"full": 0.1, "upper_center": 4.0, "native_detail": 2.0}) < 5.0
 
-    # 3. REAL phone HDR group photo (deneme2.jpeg): RAIW=False (35.4%), Swin=98.6%, SRM=54.3%, Tex=4% -> VERIFIED
+    # 3. GERÇEK telefon HDR grup fotoğrafı (deneme2.jpeg): RAIW=False (%35.4), Swin=%98.6, SRM=%54.3, Doku=%4 -> DOĞRULANDI
     g_ens, g_ai, _, g_damped, _ = _fuse_ensemble_decision(
         primary_pct=35.4,
         secondary_pct=98.6,
@@ -360,7 +360,7 @@ def test_dual_ai_consensus_protects_real_phone_photos_and_catches_whatsapp_ai() 
     assert g_ai is False
     assert g_ens <= 32.0
 
-    # 3b. AI full-body photo on rough stone wall (deneme10.jpeg): RAIW=47.9% + Swin=99.8% -> AI!
+    # 3b. Pürüzlü taş duvar önünde yapay zeka tam boy fotoğrafı (deneme10.jpeg): RAIW=%47.9 + Swin=%99.8 -> YAPAY ZEKA!
     d10_ens, d10_ai, _, _, _ = _fuse_ensemble_decision(
         primary_pct=47.9,
         secondary_pct=99.8,
@@ -378,7 +378,7 @@ def test_dual_ai_consensus_protects_real_phone_photos_and_catches_whatsapp_ai() 
     assert d10_ai is True
     assert d10_ens >= 68.0
 
-    # 4. REAL couple selfie (deneme3.jpeg): RAIW=False (10.6%), Swin=12.5% -> VERIFIED
+    # 4. GERÇEK çift özçekimi (deneme3.jpeg): RAIW=False (%10.6), Swin=%12.5 -> DOĞRULANDI
     c_ens, c_ai, _, _, _ = _fuse_ensemble_decision(
         primary_pct=10.6,
         secondary_pct=12.5,
@@ -396,7 +396,7 @@ def test_dual_ai_consensus_protects_real_phone_photos_and_catches_whatsapp_ai() 
     assert c_ai is False
     assert c_ens < 20.0
 
-    # 5. AI WhatsApp portrait (deneme.jpeg): RAIW=True (70.1%, meta:imagine) + Swin=86.9% -> AI
+    # 5. Yapay zeka WhatsApp portresi (deneme.jpeg): RAIW=True (%70.1, meta:imagine) + Swin=%86.9 -> YAPAY ZEKA
     wa_ens, wa_ai, _, _, wa_verdict = _fuse_ensemble_decision(
         primary_pct=70.1,
         secondary_pct=86.9,
@@ -417,7 +417,7 @@ def test_dual_ai_consensus_protects_real_phone_photos_and_catches_whatsapp_ai() 
     assert wa_ens >= 75.0
     assert "meta:imagine" in wa_verdict
 
-    # 6. AI portrait (gorsel2.jpeg): RAIW=35.7% + Swin=100% + SRM=60.9% + Texture=54.2% -> AI
+    # 6. Yapay zeka portresi (gorsel2.jpeg): RAIW=%35.7 + Swin=%100 + SRM=%60.9 + Doku=%54.2 -> YAPAY ZEKA
     p_ens, p_ai, _, _, _ = _fuse_ensemble_decision(
         primary_pct=35.7,
         secondary_pct=100.0,
@@ -435,7 +435,7 @@ def test_dual_ai_consensus_protects_real_phone_photos_and_catches_whatsapp_ai() 
     assert p_ai is True
     assert p_ens >= 65.0
 
-    # 7. REAL webcam photo (WIN_20261220...): RAIW=False (2.9%), Swin=0.1%, EXIF=True -> VERIFIED
+    # 7. GERÇEK web kamerası fotoğrafı (WIN_20261220...): RAIW=False (%2.9), Swin=%0.1, EXIF=True -> DOĞRULANDI
     r_ens, r_ai, _, _, _ = _fuse_ensemble_decision(
         primary_pct=2.9,
         secondary_pct=0.1,
@@ -455,7 +455,7 @@ def test_dual_ai_consensus_protects_real_phone_photos_and_catches_whatsapp_ai() 
 
 
 def test_fairface_vit_age_expectation_and_face_padding() -> None:
-    """White-Box: verify FairFace 9-bin expected age calculation and 30% face padding."""
+    """Beyaz Kutu: FairFace 9 kovalı beklenen yaş hesabını ve %30 yüz dolgu payını doğrular."""
     import numpy as np
 
     id2label = {
@@ -485,14 +485,14 @@ def test_fairface_vit_age_expectation_and_face_padding() -> None:
 
 
 def test_foreground_face_filter_drops_duplicates_and_background_bystanders() -> None:
-    """White-Box: drop overlapping duplicate boxes and tiny distant background passersby."""
+    """Beyaz Kutu: çakışan yinelenen kutuların ve uzaktaki küçük arka plan kişilerinin elendiğini doğrular."""
     raw_faces = [
-        # Two main foreground faces (height ~180 px)
+        # İki ana ön plan yüzü (yükseklik ~180 px)
         (100, 120, 260, 300, 0.92),
         (420, 130, 580, 308, 0.89),
-        # Duplicate overlapping face box on person #2 (IoU > 0.8)
+        # 2. kişi üzerinde çakışan yinelenen yüz kutusu (IoU > 0.8)
         (425, 132, 582, 305, 0.74),
-        # Two tiny distant background bystanders (height ~35 px = 19% of foreground)
+        # Uzaktaki iki küçük arka plan kişisi (yükseklik ~35 px = ön planın %19'u)
         (700, 150, 730, 185, 0.80),
         (820, 160, 848, 192, 0.78),
     ]
@@ -501,7 +501,7 @@ def test_foreground_face_filter_drops_duplicates_and_background_bystanders() -> 
     assert kept[0][0] == 100
     assert kept[1][0] == 420
 
-    # Group photo with 5 adults (~80px) + 1 child (~28px = 35% of ref) -> keeps all 6
+    # 5 yetişkin (~80px) + 1 çocuk (~28px = referansın %35'i) içeren grup fotoğrafı -> 6'sını da korur
     group_faces = [
         (50, 100, 110, 180, 0.92),
         (160, 100, 220, 178, 0.91),
@@ -513,7 +513,7 @@ def test_foreground_face_filter_drops_duplicates_and_background_bystanders() -> 
     kept_group = _filter_foreground_faces(group_faces, img_w=1000, img_h=1000)
     assert len(kept_group) == 6
 
-    # Selfie perspective (deneme8.jpeg): 1 giant close-up selfie face (288px) + 8 friends (51-74px) -> keeps all 9
+    # Özçekim perspektifi (deneme8.jpeg): 1 dev yakın çekim özçekim yüzü (288px) + 8 arkadaş (51-74px) -> 9'unu da korur
     selfie_group = [
         (102, 108, 166, 180, 0.93),
         (171, 174, 227, 241, 0.94),
@@ -530,7 +530,7 @@ def test_foreground_face_filter_drops_duplicates_and_background_bystanders() -> 
 
 
 def test_eye_alignment_and_hybrid_age_fusion() -> None:
-    """White-Box: verify 5-point eye alignment output sizes and calibrated hybrid age fusion."""
+    """Beyaz Kutu: 5 noktalı göz hizalama çıktı boyutlarını ve kalibre edilmiş hibrit yaş birleştirmesini doğrular."""
     import numpy as np
 
     img = np.full((400, 400, 3), 120, dtype=np.uint8)
@@ -542,32 +542,32 @@ def test_eye_alignment_and_hybrid_age_fusion() -> None:
     assert crop_96.shape == (96, 96, 3)
     assert crop_224.shape == (224, 224, 3)
 
-    # Older adult / senior: InsightFace prevents FairFace pull-to-mean
+    # İleri yaşlı yetişkin: InsightFace, FairFace'in ortalamaya çekme etkisini önler
     assert _fuse_hybrid_age(46.0, 30.0) >= 40.0
     assert _fuse_hybrid_age(74.0, 58.0) >= 68.0
-    # Child: FairFace prevents InsightFace overestimation
+    # Çocuk: FairFace, InsightFace'in fazla tahmin etmesini önler
     assert _fuse_hybrid_age(26.0, 11.0) == 11.0
-    # Bearded 20s young adult (deneme8 selfie taker): InsightFace +12yr bias capped -> stays ~24-26
+    # Sakallı 20'li yaşlarda genç yetişkin (deneme8 özçekim çeken kişi): InsightFace +12 yıl sapması sınırlanır -> ~24-26 kalır
     ya_age = _fuse_hybrid_age(36.0, 24.5)
     assert ya_age is not None and 24.0 <= ya_age <= 26.0
-    # Single-model fallbacks
+    # Tek modelli yedek durumlar
     assert _fuse_hybrid_age(33.2, None) == 33.2
     assert _fuse_hybrid_age(None, 24.5) == 24.5
 
 
 def test_mivolo_v2_crop_output_and_tta_averaging() -> None:
-    """White-Box: verify official MiVOLO tight face crop, face/neighbor body masking, and TTA."""
+    """Beyaz Kutu: resmi MiVOLO sıkı yüz kırpmasını, yüz/komşu gövde maskelemesini ve TTA ortalamasını doğrular."""
     import numpy as np
 
     rgb = np.full((300, 200, 3), 80, dtype=np.uint8)
     rgb[:, :, 0] = 210  # R=210, G=80, B=80
 
-    # 1. Official tight face crop (BGR)
+    # 1. Resmi sıkı yüz kırpması (BGR)
     face_bgr = _crop_mivolo_face_bgr(rgb, (60, 50, 120, 120))
     assert int(face_bgr[0, 0, 2]) == 210 and int(face_bgr[0, 0, 0]) == 80
     assert 60 <= face_bgr.shape[1] <= 70 and 70 <= face_bgr.shape[0] <= 82
 
-    # 2. Body crop masks out person's own face to 0 (black) while keeping body pixels
+    # 2. Gövde kırpması gövde piksellerini korurken kişinin kendi yüzünü 0 (siyah) olarak maskeler
     body_bgr = _crop_body_bgr(
         rgb,
         (20, 40, 180, 280),
@@ -576,10 +576,10 @@ def test_mivolo_v2_crop_output_and_tta_averaging() -> None:
     )
     assert body_bgr is not None
     assert body_bgr.shape == (240, 160, 3)
-    assert int(body_bgr[20, 60, 2]) == 0  # Masked face region is black
-    assert int(body_bgr[180, 80, 2]) == 210  # Unmasked torso stays intact (BGR Red channel)
+    assert int(body_bgr[20, 60, 2]) == 0  # Maskelenmiş yüz bölgesi siyahtır
+    assert int(body_bgr[180, 80, 2]) == 210  # Maskelenmemiş gövde korunur (BGR Kırmızı kanalı)
 
-    # 3. Heavily occluded body (>60% masked by overlapping neighbor) returns None (face-only fallback)
+    # 3. Aşırı örtülü gövde (çakışan komşu tarafından >%60 maskelenmiş) None döndürür (yalnızca yüz yedeği)
     occluded = _crop_body_bgr(
         rgb,
         (20, 40, 180, 280),
@@ -588,7 +588,7 @@ def test_mivolo_v2_crop_output_and_tta_averaging() -> None:
     )
     assert occluded is None
     assert _crop_body_bgr(rgb, None) is None
-    assert _crop_body_bgr(rgb, (10, 10, 45, 45)) is None  # < 50px MIN_PERSON_SIZE
+    assert _crop_body_bgr(rgb, (10, 10, 45, 45)) is None  # < 50px MIN_PERSON_SIZE sınırı
 
     assert _extract_mivolo_ages([[24.34], [41.82]]) == [24.3, 41.8]
     assert _extract_mivolo_ages([22.5, 99.0, -2.0]) == [22.5, 85.0, 1.0]
@@ -598,7 +598,7 @@ def test_mivolo_v2_crop_output_and_tta_averaging() -> None:
     assert tta_avg == [23.8, 41.8]
     assert _average_tta_ages([23.4], [24.2]) == _average_tta_ages([23.4], [24.2])
 
-    # Domain calibration curve: preserves toddlers, smoothly corrects +4..+5yr adult bias
+    # Alan kalibrasyon eğrisi: küçük çocukları korur, +4..+5 yıllık yetişkin sapmasını yumuşakça düzeltir
     assert _calibrate_mivolo_age(4.5, -4.5) == 4.5
     assert 12.0 <= _calibrate_mivolo_age(13.8, -4.5) <= 13.0
     assert 19.5 <= _calibrate_mivolo_age(22.9, -4.5) <= 21.0
@@ -610,7 +610,7 @@ def test_mivolo_v2_crop_output_and_tta_averaging() -> None:
 
 
 def test_dynamic_age_range_brackets() -> None:
-    """White-Box: verify dynamic MAE age interval brackets (0-12: +-2, 13-45: +-3, 46+: +-5)."""
+    """Beyaz Kutu: dinamik MAE yaş aralığı dilimlerini doğrular (0-12: +-2, 13-45: +-3, 46+: +-5)."""
     assert compute_age_range(None) == (None, None, None)
     assert compute_age_range(2.0) == (1, 4, "1 - 4 Yaş")
     assert compute_age_range(8.1) == (6, 10, "6 - 10 Yaş")
@@ -623,13 +623,13 @@ def test_dynamic_age_range_brackets() -> None:
 
 
 def test_exif_orientation_auto_transpose_and_hand_fp_guard() -> None:
-    """White-Box: iPhone EXIF Orientation=6 rotates upright while keeping raw EXIF; hand FPs blocked."""
+    """Beyaz Kutu: iPhone EXIF Orientation=6 ham EXIF'i koruyarak dik döndürür; el yanlış pozitifleri engellenir."""
     import numpy as np
 
-    # 1. Create 320x200 landscape JPEG with EXIF Orientation=6 (Rotate 90 CW -> 200x320 portrait)
+    # 1. EXIF Orientation=6 ile 320x200 yatay JPEG oluştur (Saat yönünde 90 derece döndür -> 200x320 dikey)
     img = Image.new("RGB", (320, 200), color=(40, 80, 120))
     exif = img.getexif()
-    exif[274] = 6  # Orientation tag = 6
+    exif[274] = 6  # Yönlendirme etiketi (Orientation) = 6
     exif[271] = "Apple"
     exif[272] = "iPhone 15"
     buf = io.BytesIO()
@@ -640,37 +640,37 @@ def test_exif_orientation_auto_transpose_and_hand_fp_guard() -> None:
     assert loaded.height == 320
     assert loaded.rgb_array.shape == (320, 200, 3)
 
-    # Original raw_bytes still preserve EXIF camera info
+    # Orijinal raw_bytes yine de EXIF kamera bilgisini korur
     meta = MetadataScannerService().scan(loaded)
     assert meta.has_exif is True
     assert "iPhone 15" in meta.camera_device
 
-    # 2. Landmark geometry guard accepts upright faces and rejects inverted low-conf non-faces
+    # 2. Referans noktası geometri koruması dik yüzleri kabul eder ve ters düşük güvenli yüz olmayanları reddeder
     valid_lm = [(130.0, 130.0), (170.0, 132.0), (150.0, 155.0), (136.0, 178.0), (164.0, 179.0)]
     inverted_lm = [(130.0, 180.0), (170.0, 178.0), (150.0, 155.0), (136.0, 130.0), (164.0, 132.0)]
     assert _has_valid_face_landmarks((100, 100, 200, 200), valid_lm, 0.70) is True
     assert _has_valid_face_landmarks((100, 100, 200, 200), inverted_lm, 0.72) is False
 
-    # 3. Hand false positive inside lower torso of matched person is dropped even if left of face
+    # 3. Eşleşmiş kişinin alt gövdesindeki el yanlış pozitifi yüzün solunda kalsa bile elenir
     svc = AIForgeryAndPeopleService(Settings(lightweight_mode=True))
     dummy_rgb = np.zeros((600, 400, 3), dtype=np.uint8)
     yolo_boxes = [(80, 120, 320, 560, 0.92)]
     yunet_faces = [
-        (95, 390, 165, 460, 0.72, valid_lm),  # Hand in lower torso (to the left of face!)
-        (150, 140, 250, 260, 0.94, valid_lm),  # Real face in head zone
+        (95, 390, 165, 460, 0.72, valid_lm),  # Alt gövdedeki el (yüzün solunda!)
+        (150, 140, 250, 260, 0.94, valid_lm),  # Baş bölgesindeki gerçek yüz
     ]
     cands = svc._collect_foreground_candidates(dummy_rgb, yolo_boxes, yunet_faces)
     assert len(cands) == 1
     assert cands[0]["bbox_px"] == (150, 140, 250, 260)
 
-    # 4. Stage-2 ROI YuNet cannot re-introduce tiny distant hallway bystander (denemee.jpeg regression)
+    # 4. 2. aşama ROI YuNet uzaktaki küçük koridor kişisini geri ekleyemez (denemee.jpeg regresyonu)
     hallway_rgb = np.zeros((1600, 1200, 3), dtype=np.uint8)
     hallway_yolos = [
-        (160, 740, 260, 1080, 0.82),  # Distant hallway person (28% of foreground body height)
-        (360, 520, 980, 1520, 0.94),  # Main seated foreground person
+        (160, 740, 260, 1080, 0.82),  # Uzaktaki koridor kişisi (ön plan gövde yüksekliğinin %28'i)
+        (360, 520, 980, 1520, 0.94),  # Oturan ana ön plan kişisi
     ]
-    hallway_stage1_faces = [(510, 560, 658, 763, 0.94, valid_lm)]  # 203px tall main face
-    # Simulate Stage-2 ROI returning the 22px hallway face rejected in Stage-1
+    hallway_stage1_faces = [(510, 560, 658, 763, 0.94, valid_lm)]  # 203px boyunda ana yüz
+    # 2. aşama ROI'nin 1. aşamada reddedilen 22px koridor yüzünü döndürmesini simüle et
     svc._detect_yunet_in_roi = lambda _rgb, _box: (190, 760, 209, 782, 0.82, valid_lm)  # type: ignore[method-assign]
     cands_hallway = svc._collect_foreground_candidates(hallway_rgb, hallway_yolos, hallway_stage1_faces)
     assert len(cands_hallway) == 1
@@ -678,47 +678,47 @@ def test_exif_orientation_auto_transpose_and_hand_fp_guard() -> None:
 
 
 def test_reflection_phantom_multiscale_and_duplicate_body_guards() -> None:
-    """White-Box: block glass reflections, 960px-only mirages, low-conf unmatched & dup YOLO boxes."""
+    """Beyaz Kutu: cam yansımalarını, yalnızca 960px hayaletlerini, düşük güvenli eşleşmemişleri ve yinelenen YOLO kutularını engeller."""
     import numpy as np
 
     valid_lm = [(130.0, 130.0), (170.0, 132.0), (150.0, 155.0), (136.0, 178.0), (164.0, 179.0)]
 
-    # 1. Multi-scale merge drops 960px-only mirage (<0.82) that vanishes at native 1440px
+    # 1. Çok ölçekli birleştirme, doğal 1440px'de kaybolan yalnızca 960px hayaletini (<0.82) eler
     real_960 = (237, 360, 303, 447, 0.92, valid_lm)
     mirage_960 = (309, 237, 349, 286, 0.74, valid_lm)
     real_1440 = (235, 358, 304, 446, 0.93, valid_lm)
     merged = _merge_multiscale_yunet_faces([real_960, mirage_960], [real_1440])
     assert all(f[0] != 309 for f in merged)
-    assert len(merged) == 2  # both scales of real face kept for dedup
+    assert len(merged) == 2  # gerçek yüzün her iki ölçeği de tekilleştirme için korunur
 
-    # Single-scale small images (faces_1440 is None) keep 960px pass untouched
+    # Tek ölçekli küçük görsellerde (faces_1440 None) 960px geçişi dokunulmadan korunur
     assert len(_merge_multiscale_yunet_faces([real_960, mirage_960], None)) == 2
 
-    # 2. Dark/low-contrast window reflection patch rejected below 0.84; real night & bright faces kept
+    # 2. 0.84 altındaki karanlık/düşük kontrastlı cam yansıması yaması reddedilir; gerçek gece ve aydınlık yüzler korunur
     scene = np.full((600, 800, 3), 145, dtype=np.uint8)
     rng = np.random.default_rng(7)
-    # Dark flat café glass reflection patch (mean ~52, std ~14)
+    # Karanlık düz kafe camı yansıma yaması (ortalama ~52, std ~14)
     scene[200:260, 300:350] = rng.integers(32, 72, size=(60, 50, 3), dtype=np.uint8)
-    # Well-lit real face patch (mean ~140, std ~48)
+    # İyi aydınlatılmış gerçek yüz yaması (ortalama ~140, std ~48)
     scene[300:380, 200:270] = rng.integers(60, 220, size=(80, 70, 3), dtype=np.uint8)
-    # Dark night face patch with high YuNet confidence (>=0.85)
+    # Yüksek YuNet güvenine (>=0.85) sahip karanlık gece yüz yaması
     scene[100:180, 500:570] = rng.integers(35, 110, size=(80, 70, 3), dtype=np.uint8)
 
     assert _is_plausible_face_patch(scene, (300, 200, 350, 260), score=0.73, ref_luma=145.0) is False
     assert _is_plausible_face_patch(scene, (200, 300, 270, 380), score=0.72, ref_luma=145.0) is True
     assert _is_plausible_face_patch(scene, (500, 100, 570, 180), score=0.86, ref_luma=75.0) is True
 
-    # 3. Unmatched low-conf (<0.78) phantom dropped when YOLO active; high-conf crowd face kept;
-    #    duplicate overlapping YOLO body box covering an already-matched face is skipped.
+    # 3. YOLO etkinken eşleşmemiş düşük güvenli (<0.78) hayalet elenir; yüksek güvenli kalabalık yüzü korunur;
+    #    zaten eşleşmiş bir yüzü kapsayan çakışan yinelenen YOLO gövde kutusu atlanır.
     svc = AIForgeryAndPeopleService(Settings(lightweight_mode=True))
     yolo_boxes = [
-        (160, 250, 320, 580, 0.90),  # Primary body box matching real face #1
-        (120, 260, 300, 570, 0.82),  # Overlapping duplicate coat box covering face #1 (IoU < 0.55)
+        (160, 250, 320, 580, 0.90),  # Gerçek yüz #1 ile eşleşen birincil gövde kutusu
+        (120, 260, 300, 570, 0.82),  # Yüz #1'i kapsayan çakışan yinelenen ceket kutusu (IoU < 0.55)
     ]
     yunet_faces = [
-        (200, 300, 270, 380, 0.93, valid_lm),  # Real face #1 (matches YOLO box 0)
-        (300, 200, 350, 260, 0.73, valid_lm),  # Unmatched low-conf window reflection -> DROP
-        (500, 300, 565, 380, 0.92, valid_lm),  # Unmatched high-conf crowd member -> KEEP
+        (200, 300, 270, 380, 0.93, valid_lm),  # Gerçek yüz #1 (YOLO kutusu 0 ile eşleşir)
+        (300, 200, 350, 260, 0.73, valid_lm),  # Eşleşmemiş düşük güvenli cam yansıması -> ELE
+        (500, 300, 565, 380, 0.92, valid_lm),  # Eşleşmemiş yüksek güvenli kalabalık üyesi -> KORU
     ]
     cands = svc._collect_foreground_candidates(scene, yolo_boxes, yunet_faces)
     assert len(cands) == 2

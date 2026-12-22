@@ -1,4 +1,4 @@
-"""User Story 2: Classical copy-move forgery detection using OpenCV ORB & AKAZE."""
+"""Kullanıcı Hikayesi 2: OpenCV ORB ve AKAZE kullanarak klasik kopyala-taşı (copy-move) sahtecilik tespiti."""
 
 from dataclasses import dataclass
 from typing import Any
@@ -12,7 +12,7 @@ from backend.services.image_loader_service import LoadedImage
 
 @dataclass(frozen=True)
 class ClassicForgeryOutput:
-    """ORB & AKAZE copy-move detection metrics and normalized overlay points."""
+    """ORB ve AKAZE kopyala-taşı tespit metrikleri ile normalleştirilmiş katman noktaları."""
 
     is_forged: bool
     copy_move_pct: float
@@ -25,7 +25,7 @@ class ClassicForgeryOutput:
 
 
 class ClassicForgeryService:
-    """Detects cloned/duplicated regions via self-matching ORB and AKAZE descriptors."""
+    """ORB ve AKAZE tanımlayıcılarını kendi içinde eşleştirerek klonlanmış/çoğaltılmış bölgeleri tespit eder."""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self._settings = settings or get_settings()
@@ -69,7 +69,7 @@ class ClassicForgeryService:
         return pairs
 
     def analyze(self, loaded: LoadedImage) -> ClassicForgeryOutput:
-        """Execute ORB and AKAZE keypoint self-matching and return forensic score."""
+        """ORB ve AKAZE anahtar nokta öz-eşleştirmesini çalıştırır ve adli analiz skorunu döndürür."""
         gray = self._prepare_grayscale(loaded.rgb_array)
         h, w = gray.shape[:2]
         min_spatial = max(20.0, min(w, h) * 0.08)

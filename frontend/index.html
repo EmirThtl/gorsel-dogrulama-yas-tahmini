@@ -11,8 +11,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400..600,0..1,0" rel="stylesheet">
 
-  <link rel="stylesheet" href="./css/common.css">
-  <link rel="stylesheet" href="./css/dashboard.css">
+  <link rel="stylesheet" href="./css/common.css?v=20261222a">
+  <link rel="stylesheet" href="./css/dashboard.css?v=20261222a">
 </head>
 <body class="auth-pending">
   <header class="topbar" role="banner">
@@ -75,7 +75,7 @@
 
   <main class="app-shell">
     <section class="dashboard-grid" aria-label="Analiz Paneli">
-      <!-- LEFT: Upload Control + Compact Recent List -->
+      <!-- SOL: Görsel Yükleme Kontrolü + Son Analizler Listesi -->
       <aside class="dash-left">
         <article class="panel-card">
           <h1 class="panel-heading">Görsel Yükleme &amp; Kontrol</h1>
@@ -122,7 +122,7 @@
         </article>
       </aside>
 
-      <!-- CENTER: Interactive Analysis Stage -->
+      <!-- ORTA: İnteraktif Analiz Sahnesi -->
       <section class="panel-card dash-center" aria-labelledby="stage-heading">
         <div class="panel-heading-row">
           <h2 id="stage-heading" class="panel-heading">İnteraktif Analiz Sahnesi</h2>
@@ -141,7 +141,7 @@
             <div class="scan-line" aria-hidden="true"></div>
             <div class="scan-badge">
               <div class="scan-badge-top">
-                <span id="scan-step-label">Scanning...</span>
+                <span id="scan-step-label">Taranıyor...</span>
                 <strong id="scan-percent-label" class="mono">%0</strong>
               </div>
               <div class="scan-progress-track">
@@ -167,7 +167,7 @@
         </div>
       </section>
 
-      <!-- RIGHT: Analysis Results & Report (4 Cards) -->
+      <!-- SAĞ: Analiz Sonuçları ve Rapor (4 Kart) -->
       <aside class="panel-card dash-right" aria-labelledby="results-heading">
         <h2 id="results-heading" class="panel-heading">Analiz Sonuçları &amp; Rapor</h2>
 
@@ -186,7 +186,7 @@
           </div>
           <div class="sub-card-split">
             <div class="sub-card-lines">
-              <p>Copy-Move Tespiti: <strong id="dash-classic-score" class="text-safe"></strong></p>
+              <p>Kopyala-Yapıştır (Copy-Move) Tespiti: <strong id="dash-classic-score" class="text-safe"></strong></p>
               <p>Anahtar Nokta: <strong id="dash-classic-matches"></strong></p>
             </div>
             <svg class="mini-sparkline" viewBox="0 0 84 32" aria-hidden="true">
@@ -233,7 +233,7 @@
 
         <div class="sub-card" data-testid="card-metadata">
           <div class="sub-card-head">
-            <h3>3. Metadata &amp; AI Tag Tarama</h3>
+            <h3>3. Üst Veri (Metadata) &amp; AI Etiket Tarama</h3>
             <span id="dash-meta-pill" class="status-badge status-badge--safe">Doğrulandı</span>
           </div>
           <div class="sub-card-lines">
@@ -271,7 +271,7 @@
   </main>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js" defer></script>
-  <script src="./js/common.js?v=20261221c" defer></script>
-  <script src="./js/dashboard.js?v=20261221c" defer></script>
+  <script src="./js/common.js?v=20261222a" defer></script>
+  <script src="./js/dashboard.js?v=20261222a" defer></script>
 </body>
 </html>
