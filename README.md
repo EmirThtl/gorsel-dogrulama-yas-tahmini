@@ -21,3 +21,17 @@ Projenin kod kalitesi, bakım yapılabilirliği ve güvenlik taramaları **Sonar
 
 ![SonarQube Analiz Özeti - Kalite Kapısı ve Detaylar](docs/sonarqube-summary-2.png)
 
+## Proje Yönetimi ve Görev Takibi (Trello TaskBoard)
+
+Projenin geliştirme süreci, görev paylaşımı ve sprint ilerleyişi **Trello Kanban/Scrum panosu** üzerinden `Yapılacaklar`, `Yapılıyor` ve `Bitti` listeleri ile takip edilmiştir.
+
+### Aşama 1 — Mimari, Veritabanı ve Arayüz Tasarımı
+![Trello TaskBoard - Aşama 1](docs/trello-board-1.jpg)
+
+### Aşama 2 — Görsel Yükleme, Metadata ve Sahtecilik Modülleri
+![Trello TaskBoard - Aşama 2](docs/trello-board-2.jpg)
+
+### Aşama 3 — Çekirdek Modüllerin Tamamlanması, Test ve Kalite Süreci
+![Trello TaskBoard - Aşama 3](docs/trello-board-3.jpg)
+
+
