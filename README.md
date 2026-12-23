@@ -34,4 +34,13 @@ Projenin geliştirme süreci, görev paylaşımı ve sprint ilerleyişi **Trello
 ### Aşama 3 — Çekirdek Modüllerin Tamamlanması, Test ve Kalite Süreci
 ![Trello TaskBoard - Aşama 3](docs/trello-board-3.jpg)
 
+## Yazılım Test Tanımlama Dokümanı (STD) ve White-Box Testler
+
+Sistemin fonksiyonel, regresyon ve birim doğrulama süreçleri **Yazılım Test Tanımlama Dokümanı (STD — Sürüm 1.1)** ile belgelenmiştir.
+
+- **STD PDF Dokümanı:** [STD-Yazilim-Test-Tanimlama-Dokumani.pdf](docs/STD-Yazilim-Test-Tanimlama-Dokumani.pdf)
+- **White-Box Birim Testleri (`pytest`):** [tests/unit/test_visionverify_backend.py](tests/unit/test_visionverify_backend.py) (**16/16 geçti**)
+- **Test Kapsamı:** 7 fonksiyonel/regresyon test senaryosu (`TC-01` – `TC-07`: 5 doğrudan `PASS`, 2 regresyon `1. Koşum: FAIL -> 2. Koşum: PASS`) ile `US-1` – `US-6`, kimlik doğrulama, veritabanı geçmişi ve PDF/JSON rapor çıktıları doğrulanmıştır.
+
+
 
