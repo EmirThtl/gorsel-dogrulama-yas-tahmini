@@ -122,6 +122,52 @@ class MetadataScannerService:
         return chunks
 
     @staticmethod
+    def _extract_gif_comments(raw_bytes: bytes) -> dict[str, str]:
+        """GIF87a/GIF89a Comment (0x21 0xFE) ve Application (0x21 0xFF) uzantı bloklarını okur."""
+        comments: dict[str, str] = {}
+        if not (raw_bytes.startswith(b"GIF87a") or raw_bytes.startswith(b"GIF89a")):
+            return comments
+
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                comment = img.info.get("comment")
+                if isinstance(comment, bytes):
+                    text = comment.decode("utf-8", errors="ignore").strip()
+                    if text:
+                        comments["comment"] = text[:500]
+                elif isinstance(comment, str) and comment.strip():
+                    comments["comment"] = comment.strip()[:500]
+        except OSError:
+            pass
+
+        # Ham bayt akışında ek GIF Comment (0x21 0xFE) ve Application Extension (0x21 0xFF) bloklarını tara
+        idx = 0
+        total = len(raw_bytes)
+        block_num = 0
+        while idx < total - 3:
+            if raw_bytes[idx] == 0x21 and raw_bytes[idx + 1] in (0xFE, 0xFF):
+                ext_type = "comment" if raw_bytes[idx + 1] == 0xFE else "app_ext"
+                pos = idx + 2
+                parts: list[bytes] = []
+                while pos < total:
+                    sub_len = raw_bytes[pos]
+                    pos += 1
+                    if sub_len == 0 or pos + sub_len > total:
+                        break
+                    parts.append(raw_bytes[pos : pos + sub_len])
+                    pos += sub_len
+                raw_text = b" ".join(parts)
+                cleaned = re.sub(rb"[^\x20-\x7e]+", b" ", raw_text).decode("ascii", errors="ignore").strip()
+                if cleaned and cleaned.upper() not in {"NETSCAPE2.0", "ANIMEXTS1.0"}:
+                    block_num += 1
+                    comments[f"{ext_type}_{block_num}"] = cleaned[:500]
+                idx = pos
+            else:
+                idx += 1
+
+        return comments
+
+    @staticmethod
     def _extract_xmp_and_c2pa(raw_bytes: bytes) -> list[tuple[str, str, str]]:
         findings: list[tuple[str, str, str]] = []
         xmp_match = re.search(rb"<x:xmpmeta[\s\S]*?</x:xmpmeta>", raw_bytes)
@@ -145,6 +191,7 @@ class MetadataScannerService:
         """Görsel kapsayıcılarını tarar ve normalleştirilmiş metadata ile yapay zeka etiket bulgularını döndürür."""
         exif_data = self._extract_exif(loaded.raw_bytes)
         png_chunks = self._extract_png_text_chunks(loaded.raw_bytes)
+        gif_comments = self._extract_gif_comments(loaded.raw_bytes)
         xmp_entries = self._extract_xmp_and_c2pa(loaded.raw_bytes)
 
         matches: list[AITagMatch] = []
@@ -163,6 +210,12 @@ class MetadataScannerService:
                 matches.append(
                     AITagMatch("PNG_CHUNK", key, value[:240], tool or "Stable Diffusion / ComfyUI", "high")
                 )
+
+        for key, value in gif_comments.items():
+            raw_combined[f"GIF:{key}"] = value
+            tool = self._match_ai_tool(f"{key} {value}")
+            if tool:
+                matches.append(AITagMatch("GIF_COMMENT", key, value[:240], tool, "high"))
 
         for container, key, value in xmp_entries:
             raw_combined[f"{container}:{key}"] = value[:240]

@@ -190,8 +190,14 @@ class AnalysisOrchestrator:
         missing_provenance_penalty = 10.0 if (not meta.has_exif and not meta.has_ai_tags) else 0.0
 
         raw_trust = 100.0 - ai_penalty - classic_penalty - tag_penalty - missing_provenance_penalty
-        # EXIF/kamera köken bilgisi olmadan maksimum gerçeklik kesinliğini %78 ile sınırla
-        max_cap = 99.0 if meta.has_exif else 78.0
+        # EXIF/kamera köken bilgisi yoksa maksimum kesinliği %78 ile, 256 renkli GIF'te ise %58 ile sınırla
+        is_lossy_gif = loaded.file_format == "GIF" and (not meta.has_exif) and (not meta.has_ai_tags)
+        if meta.has_exif:
+            max_cap = 99.0
+        elif is_lossy_gif:
+            max_cap = 58.0
+        else:
+            max_cap = 78.0
         trust_score = round(max(2.0, min(max_cap, raw_trust)), 1)
 
         borderline_without_exif = (not meta.has_exif) and (ai.ensemble_pct >= self._settings.ai_forgery_threshold_pct - 10.0)
@@ -206,6 +212,12 @@ class AnalysisOrchestrator:
             forensic_summary = (
                 "Görsel klasik görüntü işleme (ORB/AKAZE), metadata (EXIF) ve yapay zeka modelleri ile taranmıştır. "
                 "Kamera metadata izi mevcut olup manipülasyon veya AI üretim bulgusuna rastlanmamıştır."
+            )
+        elif is_verified and is_lossy_gif:
+            forensic_summary = (
+                "Belirgin manipülasyon veya AI etiketi tespit edilmedi; ancak GIF formatının 256 renk paleti ve "
+                "noktalama (dithering) sıkıştırması 24-bit piksel izlerini sildiği için kesin AI doğrulaması "
+                "sınırlıdır. Kesin doğrulama için orijinal JPEG veya PNG dosyasını yüklemeniz önerilir."
             )
         elif is_verified:
             forensic_summary = (

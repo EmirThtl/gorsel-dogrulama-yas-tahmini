@@ -98,7 +98,7 @@ def test_image_loader_magic_bytes_validation() -> None:
 
 
 def test_metadata_scanner_detects_png_ai_tag_chunk() -> None:
-    """Beyaz Kutu: MetadataScannerService'in Stable Diffusion tEXt bloğunu tespit ettiğini doğrular."""
+    """Beyaz Kutu: MetadataScannerService'in PNG tEXt ve GIF Comment AI etiketlerini yakaladığını doğrular."""
     loader = ImageLoaderService()
     png_bytes = _make_png_bytes(ai_param="Steps: 30, Sampler: Euler a, Stable Diffusion XL")
     loaded = loader.load("sd_output.png", png_bytes)
@@ -107,6 +107,16 @@ def test_metadata_scanner_detects_png_ai_tag_chunk() -> None:
     assert result.has_ai_tags is True
     assert any(t.source_container == "PNG_CHUNK" for t in result.tags)
     assert "Stable Diffusion" in result.ai_tag_summary
+
+    # GIF89a Comment Extension (0x21 0xFE) içindeki AI üretici etiketini yakalama testi
+    gif_img = Image.new("RGB", (120, 120), color=(45, 75, 105))
+    gif_buf = io.BytesIO()
+    gif_img.save(gif_buf, format="GIF", comment=b"Generated with Midjourney v6")
+    loaded_gif = loader.load("ai_clip.gif", gif_buf.getvalue())
+    gif_meta = MetadataScannerService().scan(loaded_gif)
+    assert gif_meta.has_ai_tags is True
+    assert any(t.source_container == "GIF_COMMENT" for t in gif_meta.tags)
+    assert "Midjourney" in gif_meta.ai_tag_summary
 
 
 def test_classic_forgery_orb_akaze_service() -> None:
