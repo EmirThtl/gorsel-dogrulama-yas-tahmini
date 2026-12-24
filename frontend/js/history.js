@@ -138,12 +138,7 @@
         detailLink.href = `details.html?id=${encodeURIComponent(rec.id)}`;
         detailLink.append(VV.createEl("span", "material-symbols-rounded", "visibility"), VV.createEl("span", "", "Detaylar"));
 
-        const pdfBtn = VV.createEl("button", "btn btn-outline btn-sm");
-        pdfBtn.type = "button";
-        pdfBtn.append(VV.createEl("span", "material-symbols-rounded", "download"), VV.createEl("span", "", "PDF Rapor"));
-        pdfBtn.addEventListener("click", () => VV.exportPdf(rec));
-
-        actions.append(detailLink, pdfBtn);
+        actions.append(detailLink);
         tdAct.appendChild(actions);
 
         tr.append(tdImg, tdFile, tdDate, tdCount, tdAges, tdMeta, tdScore, tdAct);

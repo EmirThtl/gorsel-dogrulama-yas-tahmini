@@ -53,7 +53,6 @@
       ageBars: "dash-age-bars",
       linkDetail: "link-current-detail",
       btnJson: "btn-dash-json",
-      btnPdf: "btn-dash-pdf",
     };
     Object.entries(ids).forEach(([k, id]) => {
       dom[k] = document.getElementById(id);
@@ -339,7 +338,6 @@
 
     dom.btnAnalyze.addEventListener("click", runAnalysis);
     dom.btnJson.addEventListener("click", () => VV.exportJson(pageState.currentRecord));
-    dom.btnPdf.addEventListener("click", () => VV.exportPdf(pageState.currentRecord));
 
     document.querySelectorAll("[data-dash-layer]").forEach((btn) => {
       btn.addEventListener("click", () => {
