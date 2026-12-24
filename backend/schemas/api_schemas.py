@@ -147,6 +147,8 @@ class AnalysisRecordResponse(BaseModel):
     persons: list[PersonItemSchema]
     demographics: str
     forensicSummary: str
+    ai_decision_summary: str = ""
+    ai_evidence: list[str] = Field(default_factory=list)
 
 
 class HistoryKpiSchema(BaseModel):

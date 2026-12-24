@@ -58,6 +58,115 @@ class AnalysisOrchestrator:
         delta = datetime.now(timezone.utc) - ref
         return max(0, delta.days)
 
+    @staticmethod
+    def _build_ai_explanation(
+        *,
+        classic: ClassicResultSchema,
+        ai: AIResultSchema,
+        metadata: MetadataResultSchema,
+        is_verified: bool,
+        file_format: str,
+    ) -> tuple[str, list[str]]:
+        """Mevcut adli skor ve üst veri bulgularından kural tabanlı karar özeti ve kanıt listesi üretir."""
+        if ai.isAi and metadata.hasAiTag:
+            summary = (
+                "Bu görselde hem üst veri imzası hem de yapay zekâ modelleriyle yüksek düzeyde "
+                "yapay zekâ üretim izi tespit edildi."
+            )
+        elif ai.isAi:
+            summary = "Bu görselde yüksek düzeyde yapay zekâ üretim izi tespit edildi."
+        elif metadata.hasAiTag:
+            summary = "Dosya üst verilerinde yapay zekâ üretici imzası tespit edildi."
+        elif classic.isForged:
+            summary = "Görselde kopyala-yapıştır (Copy-Move) manipülasyon bulgusu tespit edildi."
+        elif not is_verified:
+            summary = "Görselde orta düzey sentetik sinyal veya eksik kaynak bilgisi nedeniyle inceleme öneriliyor."
+        elif file_format.upper() == "GIF" and not metadata.hasExif:
+            summary = (
+                "Belirgin AI izi görülmedi; ancak 256 renkli GIF sıkıştırması nedeniyle kesin piksel doğrulaması sınırlıdır."
+            )
+        else:
+            summary = "Görsel doğal fotoğraf karakteristikleriyle uyumlu görünüyor."
+
+        evidence: list[str] = []
+
+        # 1. Üst Veri / Metadata (US-4)
+        if metadata.hasAiTag:
+            if metadata.tags:
+                containers = ", ".join(sorted({t.sourceContainer for t in metadata.tags}))
+                tools = ", ".join(sorted({t.matchedTool for t in metadata.tags}))
+                evidence.append(
+                    f"Üst Veri (US-4): {containers} bloğunda yapay zekâ üretici etiketi yakalandı ({tools})."
+                )
+            else:
+                evidence.append(f"Üst Veri (US-4): {metadata.aiTagDetail or 'AI üretici etiketi tespit edildi.'}")
+        elif metadata.hasExif:
+            evidence.append(
+                f"Üst Veri (US-4): Kamera EXIF kaydı bulundu ({metadata.camera}) ve AI üretici imzasına rastlanmadı."
+            )
+        else:
+            evidence.append("Üst Veri (US-4): EXIF/C2PA kaynak bilgisi bulunmadı; üst veri katmanı nötr değerlendirildi.")
+
+        # 2. Çift AI Modeli (US-3)
+        heatmap = ai.heatmapData or {}
+        raiw_info = heatmap.get("raiw") if isinstance(heatmap.get("raiw"), dict) else {}
+        damped = bool(heatmap.get("disagreement_damped"))
+        m1_fake = ai.xceptionFakePct
+        m2_fake = ai.cnnFakePct
+        m1_nat = round(max(0.0, 100.0 - m1_fake), 1)
+        m2_nat = round(max(0.0, 100.0 - m2_fake), 1)
+
+        if ai.isAi:
+            provider = str(raiw_info.get("subfamily") or raiw_info.get("provider") or "").strip()
+            provider_note = f" (olası üretici: {provider})" if provider and provider != "unknown" else ""
+            if m1_fake >= 50.0 and m2_fake >= 50.0:
+                evidence.append(
+                    f"Çift AI Modeli (US-3): Birincil ONNX modeli %{m1_fake:.1f}, ikincil Swin/adli model "
+                    f"%{m2_fake:.1f} sentetik olasılığıyla yapay zekâ yönünde uzlaştı{provider_note}."
+                )
+            else:
+                evidence.append(
+                    f"Çift AI Modeli (US-3): Birincil ONNX modeli %{m1_fake:.1f}, ikincil Swin/adli model "
+                    f"%{m2_fake:.1f} sentetik skoru üreterek bileşik eşiği aştı{provider_note}."
+                )
+        elif damped:
+            evidence.append(
+                f"Çift AI Modeli (US-3): Birincil ONNX modeli %{m1_nat:.1f} doğal (%{m1_fake:.1f} sahte) verirken "
+                f"ikincil modeldeki sapma (%{m2_fake:.1f}) sensör gürültüsü kanıtlarıyla dengelendi."
+            )
+        else:
+            evidence.append(
+                f"Çift AI Modeli (US-3): Birincil ONNX modeli %{m1_nat:.1f} doğal (%{m1_fake:.1f} sahte), "
+                f"ikincil Swin/adli model %{m2_nat:.1f} doğal (%{m2_fake:.1f} sahte) sonucuyla doğal görüntüde uzlaştı."
+            )
+
+        # 3. Adli Sinyaller (ELA / SRM / Doku)
+        signals = heatmap.get("signals") if isinstance(heatmap.get("signals"), dict) else {}
+        if signals:
+            srm_pct = float(signals.get("srm_noise_pct", 0.0))
+            ela_pct = float(signals.get("ela_uniformity_pct", 0.0))
+            tex_pct = float(signals.get("texture_inconsistency_pct", 0.0))
+            has_signal_anomaly = (srm_pct >= 50.0 and tex_pct >= 35.0) or (ai.isAi and (srm_pct >= 45.0 or ela_pct >= 55.0))
+            if has_signal_anomaly:
+                evidence.append(
+                    f"Adli Sinyaller (ELA/SRM): Sensör gürültüsü (%{srm_pct:.1f} SRM), sıkıştırma (%{ela_pct:.1f} ELA) "
+                    f"ve yerel dokuda (%{tex_pct:.1f}) doğal kamera yapısından sapan anormallik gözlendi."
+                )
+            else:
+                evidence.append(
+                    f"Adli Sinyaller (ELA/SRM): Sıkıştırma (%{ela_pct:.1f} ELA), gürültü kalıntısı (%{srm_pct:.1f} SRM) "
+                    f"ve doku tutarlılığı (%{tex_pct:.1f}) doğal kamera sensörü aralığında."
+                )
+
+        # 4. Klasik Sahtecilik (US-2 — yalnızca eşik üzerindeyse kanıt listesine eklenir)
+        if classic.isForged or classic.copyMovePct >= classic.thresholdPct:
+            evidence.append(
+                f"Klasik Sahtecilik (US-2): ORB/AKAZE kopyala-yapıştır oranı %{classic.copyMovePct:.1f} ile "
+                f"%{classic.thresholdPct:.1f} eşiğinin üzerinde ({classic.matches} eşleşen nokta)."
+            )
+
+        return summary, evidence
+
     @classmethod
     def to_response_dto(cls, record: Analysis) -> AnalysisRecordResponse:
         """3NF Analysis ORM grafiğini ön yüzün beklediği kesin JSON sözleşmesine dönüştürür."""
@@ -134,6 +243,14 @@ class AnalysisOrchestrator:
                 )
             )
 
+        ai_decision_summary, ai_evidence = cls._build_ai_explanation(
+            classic=classic_dto,
+            ai=ai_dto,
+            metadata=metadata_dto,
+            is_verified=record.is_verified,
+            file_format=record.file_format,
+        )
+
         return AnalysisRecordResponse(
             id=record.report_code,
             dbId=str(record.id),
@@ -156,6 +273,8 @@ class AnalysisOrchestrator:
             persons=person_dtos,
             demographics=d.demographics_summary if d else "",
             forensicSummary=d.forensic_summary if d else "",
+            ai_decision_summary=ai_decision_summary,
+            ai_evidence=ai_evidence,
         )
 
     def run_and_persist(

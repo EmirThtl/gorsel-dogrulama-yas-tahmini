@@ -29,6 +29,10 @@
       cnnLabel: "detail-cnn-label",
       cnnBar: "detail-cnn-bar",
       aiVerdict: "detail-ai-verdict",
+      explanationCard: "detail-explanation-card",
+      explanationPill: "detail-explanation-pill",
+      explanationSummary: "detail-explanation-summary",
+      explanationList: "detail-explanation-list",
       metaGrid: "detail-meta-grid",
       peopleCards: "detail-people-cards",
       demographics: "detail-demographics",
@@ -84,6 +88,31 @@
     dom.cnnBar.style.width = `${rec.ai.isAi ? rec.ai.cnnFakePct : cNatural}%`;
     dom.cnnBar.style.backgroundColor = rec.ai.isAi ? "#F59E0B" : "#10B981";
     dom.aiVerdict.textContent = rec.ai.verdict;
+
+    const isAlert = Boolean(rec.ai.isAi || rec.metadata.hasAiTag || rec.classic.isForged || !rec.verified);
+    if (dom.explanationCard) {
+      dom.explanationCard.className = `sub-card explanation-card explanation-card--${isAlert ? "alert" : "neutral"}`;
+    }
+    if (dom.explanationPill) {
+      dom.explanationPill.className = `status-badge status-badge--${isAlert ? "danger" : "neutral"}`;
+      dom.explanationPill.textContent = isAlert ? "AI / Risk Bulgusu" : "Doğal Uyum";
+    }
+    if (dom.explanationSummary) {
+      dom.explanationSummary.textContent =
+        rec.ai_decision_summary ||
+        (isAlert
+          ? "Bu görselde yapay zekâ üretimi veya manipülasyon bulgusu tespit edildi."
+          : "Görsel doğal fotoğraf karakteristikleriyle uyumlu görünüyor.");
+    }
+    if (dom.explanationList) {
+      dom.explanationList.replaceChildren();
+      const items = Array.isArray(rec.ai_evidence) && rec.ai_evidence.length > 0
+        ? rec.ai_evidence
+        : [rec.forensicSummary || "Ek kanıt maddesi bulunmamaktadır."];
+      items.forEach((line) => {
+        dom.explanationList.appendChild(VV.createEl("li", "", line));
+      });
+    }
 
     dom.metaGrid.replaceChildren();
     [

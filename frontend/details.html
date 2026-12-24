@@ -11,8 +11,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400..600,0..1,0" rel="stylesheet">
 
-  <link rel="stylesheet" href="./css/common.css?v=20261222a">
-  <link rel="stylesheet" href="./css/details.css?v=20261222a">
+  <link rel="stylesheet" href="./css/common.css?v=20261224b">
+  <link rel="stylesheet" href="./css/details.css?v=20261224b">
 </head>
 <body class="auth-pending">
   <header class="topbar" role="banner">
@@ -168,6 +168,15 @@
           <p class="finding-verdict">Karar: <strong id="detail-ai-verdict"></strong></p>
         </div>
 
+        <div id="detail-explanation-card" class="sub-card explanation-card explanation-card--neutral">
+          <div class="explanation-head">
+            <h3 class="finding-title">Karar Gerekçesi ve Bulgular</h3>
+            <span id="detail-explanation-pill" class="status-badge status-badge--neutral">Doğal Uyum</span>
+          </div>
+          <p id="detail-explanation-summary" class="explanation-summary"></p>
+          <ul id="detail-explanation-list" class="explanation-list"></ul>
+        </div>
+
         <div class="sub-card">
           <h3 class="finding-title">3. Üst Veri (Metadata) &amp; AI Etiket Analizi</h3>
           <dl id="detail-meta-grid" class="meta-kv-grid"></dl>
@@ -183,7 +192,7 @@
   </main>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js" defer></script>
-  <script src="./js/common.js?v=20261222a" defer></script>
-  <script src="./js/details.js?v=20261222a" defer></script>
+  <script src="./js/common.js?v=20261224b" defer></script>
+  <script src="./js/details.js?v=20261224b" defer></script>
 </body>
 </html>

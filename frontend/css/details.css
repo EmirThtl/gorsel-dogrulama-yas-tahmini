@@ -187,6 +187,64 @@
   color: var(--text-secondary);
 }
 
+.explanation-card {
+  gap: 10px;
+}
+
+.explanation-card--neutral {
+  background-color: var(--bg-subcard);
+  border-color: var(--border-subtle);
+}
+
+.explanation-card--alert {
+  background-color: rgba(239, 68, 68, 0.08);
+  border-color: rgba(239, 68, 68, 0.36);
+}
+
+.explanation-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.explanation-summary {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.45;
+}
+
+.explanation-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 0;
+  margin: 0;
+}
+
+.explanation-list li {
+  position: relative;
+  padding-left: 14px;
+  font-size: 0.77rem;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+
+.explanation-list li::before {
+  content: "•";
+  position: absolute;
+  left: 0;
+  color: var(--cyan);
+  font-weight: 700;
+}
+
+.explanation-card--alert .explanation-list li::before {
+  color: var(--danger);
+}
+
 .meta-kv-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -270,5 +328,10 @@
   .detail-actions,
   .segmented-bar {
     display: none !important;
+  }
+
+  .explanation-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }
